@@ -13,6 +13,15 @@ swiftc -O -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/PhosphorDesk"
 cp ../../docs/lineart_mushrooms_fern.png "$APP/Contents/Resources/lineart.png"
 # The ComfyUI graph for new wallpapers comes from the dev tool, so the app and `desk generate` draw the same way.
 python3 ../../tools/phosphor.py desk graph > "$APP/Contents/Resources/wallpaper.api.json"
+# App icon: the bundled art as a dithered LCD (gen_icon.py), at every size iconutil wants.
+ICONSET=build/AppIcon.iconset
+rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+python3 gen_icon.py build/icon_1024.png
+for sz in 16 32 128 256 512; do
+  sips -z $sz $sz build/icon_1024.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+  sips -z $((sz * 2)) $((sz * 2)) build/icon_1024.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -23,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Phosphor Desk</string>
   <key>CFBundleExecutable</key><string>PhosphorDesk</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>0.2</string>
   <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>

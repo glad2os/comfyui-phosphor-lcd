@@ -98,7 +98,8 @@ Good scenes leave room for the panel and the icons: "… across the lower third,
 - `Sensors.swift` samples once a second while the panel is visible. CPU, memory and battery use public
   APIs and GPU load the IORegistry; SoC temperature (`IOHIDEventSystemClient`) and fans and power (the
   `AppleSMC` user client) are private, undocumented interfaces that may change with a macOS update.
-- `StatusIcon.swift` draws the menu bar icon as pixel art in the LCD's colors.
+- `StatusIcon.swift` draws the menu bar icon as pixel art in the LCD's colors; `gen_icon.py` draws the app
+  icon (the bundled art dithered on a coarse LCD grid), which `build.sh` turns into `AppIcon.icns`.
 - `Comfy.swift` fills the graph template, queues it, follows progress over ComfyUI's websocket and imports
   the result into the gallery. `Config.swift` and `Gallery.swift` hold the shared files.
 

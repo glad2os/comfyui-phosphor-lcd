@@ -68,13 +68,23 @@ All three live in the `image/filters` category.
 
 ## Install
 
+**From the [Comfy Registry](https://registry.comfy.org/publishers/glad2os/nodes/comfyui-phosphor-lcd)** with
+[comfy-cli](https://github.com/Comfy-Org/comfy-cli):
+
+```sh
+comfy node install comfyui-phosphor-lcd
+```
+
+Or search for **Phosphor LCD** in ComfyUI-Manager.
+
+**Manually** with git:
+
 ```sh
 cd ComfyUI/custom_nodes
 git clone https://github.com/glad2os/comfyui-phosphor-lcd.git
 ```
 
-Restart ComfyUI. You can also paste the repository URL into ComfyUI-Manager's *Install via Git URL*.
-Installing from the Comfy Registry will work once the pack is published there.
+Restart ComfyUI after installing.
 
 ## Example workflows
 

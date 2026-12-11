@@ -18,6 +18,7 @@ three small custom nodes with no extra dependencies, plus ready-made botanical e
 ## Contents
 
 - [Gallery](#gallery)
+- [Wallpapers](#wallpapers)
 - [Nodes](#nodes)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -51,6 +52,26 @@ three small custom nodes with no extra dependencies, plus ready-made botanical e
 
 Every frame is exactly two colors, `#5fe37a` ink on a `#0b1a10` screen, at 480×320 LCD pixels,
 upscaled ×3 with nearest neighbour and finished with glow and scanlines.
+
+## Wallpapers
+
+Three desktop wallpapers at 3456×2234 (16-inch MacBook Pro), each with and without the sensor panel.
+Download them from the [wallpaper pack release](https://github.com/glad2os/comfyui-phosphor-lcd/releases/tag/wallpapers-v1).
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/wallpaper_forest_floor.png" alt="Forest floor wallpaper"></td>
+    <td width="33%"><img src="docs/wallpaper_fern_frame.png" alt="Fern frame wallpaper"></td>
+    <td width="33%"><img src="docs/wallpaper_mushroom_plate.png" alt="Mushroom plate wallpaper"></td>
+  </tr>
+</table>
+
+The scene is drawn once on a 1536×992 canvas, then the LCD stage runs at 864×559 LCD pixels and
+upscales ×4 to the native screen size. The panel sits top-right, below the menu bar. For another screen:
+
+```sh
+python tools/phosphor.py wallpaper --screen 2560x1600 --scale 4
+```
 
 ## Nodes
 
@@ -230,6 +251,7 @@ python tools/phosphor.py edit my_photo.jpg
 python tools/phosphor.py grids --main base_qwen_mushrooms_fern --width 480 --dither floyd-steinberg --glow 6 --scanlines 0.3
 python tools/phosphor.py export         # regenerate example_workflows/
 python tools/phosphor.py export --no-readout   # same workflows without the PhosphorReadout panel
+python tools/phosphor.py wallpaper      # desktop wallpapers, see Wallpapers above
 ```
 
 `grids` and `export` accept `--no-readout` to leave out the sensor panel.

@@ -3,3 +3,5 @@ tools/
 docs/
 .github/
 tests/
+AGENTS.md
+CLAUDE.md

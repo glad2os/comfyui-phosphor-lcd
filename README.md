@@ -1,6 +1,6 @@
 <div align="center">
 
-# Phosphor LCD for ComfyUI
+![Phosphor LCD for ComfyUI: 1-bit dithering, scanlines and glow on a green phosphor screen](docs/banner.png)
 
 **1-bit dithering and a green phosphor LCD look for ComfyUI.**<br>
 Floyd-Steinberg and Bayer dithering to a fixed two-color palette, CRT-style scanlines, glow and a retro sensor readout:
@@ -10,8 +10,6 @@ three small custom nodes with no extra dependencies, plus ready-made botanical e
 [![ComfyUI custom nodes](https://img.shields.io/badge/ComfyUI-custom%20nodes-5fe37a?labelColor=0b1a10)](https://github.com/comfyanonymous/ComfyUI)
 [![Comfy Registry](https://img.shields.io/badge/Comfy%20Registry-comfyui--phosphor--lcd-5fe37a?labelColor=0b1a10)](https://registry.comfy.org/publishers/glad2os/nodes/comfyui-phosphor-lcd)
 [![No extra dependencies](https://img.shields.io/badge/dependencies-none-5fe37a?labelColor=0b1a10)](#requirements)
-
-![Mushrooms and fern on a green phosphor LCD](docs/lcd_mushrooms_fern.png)
 
 </div>
 
@@ -79,14 +77,16 @@ All three live in the `image/filters` category.
 
 | Node | What it does |
 |---|---|
-| **Phosphor 1-bit Quantize**<br>`PhosphorQuantize` | Dithers by luminance to a fixed black/white palette (`none`, `floyd-steinberg`, `bayer-2`, `bayer-4`, `bayer-8`) and paints ink and screen in two colors of your choice. `threshold` is the luminance that maps to 50% ink; raise it for more ink. |
+| **Phosphor 1-bit Quantize**<br>`PhosphorQuantize` | Dithers by luminance to a fixed black/white palette (`none`, `floyd-steinberg`, `bayer-2`, `bayer-4`, `bayer-8`) and paints ink and screen in two colors of your choice. `threshold` is the luminance that maps to 50% ink; raise it for more ink (pure white stays blank at any threshold). The output is RGB. |
 | **Phosphor Scanlines**<br>`PhosphorScanlines` | Darkens every `period`-th band of `thickness` rows. Set `period` to the nearest-neighbour upscale factor so each LCD pixel row gets exactly one gap. |
-| **Phosphor Readout**<br>`PhosphorReadout` | Draws 1-bit monospace text in a corner panel with an optional frame, using Pillow's built-in 6 px bitmap font (no font files, knows `°`). Use it at LCD resolution, before the upscale. To render without the panel, bypass the node (Ctrl+B) or delete it. |
+| **Phosphor Readout**<br>`PhosphorReadout` | Draws 1-bit monospace text in a corner panel with an optional frame, using Pillow's built-in 6 px bitmap font (no font files, knows `°`). The font covers Latin-1 only: other characters, such as Cyrillic or `₂`, are drawn as `?`. Empty text leaves the image unchanged. Use it at LCD resolution, before the upscale. To render without the panel, bypass the node (Ctrl+B) or delete it. |
 
 ## Requirements
 
-- ComfyUI with the V3 node API (`comfy_api.latest`, including `io.Color`). Tested with ComfyUI 0.47.0.
+- ComfyUI 0.12.0 or newer: the V3 node API (`comfy_api.latest`, including `io.Color`). Tested with ComfyUI 0.47.0.
 - No extra Python dependencies: the nodes use torch, numpy and Pillow, which ComfyUI already ships.
+  `PhosphorReadout` needs Pillow 10.4.0 or newer for its bitmap font (`ImageFont.load_default_imagefont`);
+  on older Pillow it falls back to `ImageFont.load_default()`.
 - The pack contains no ComfyUI code and no model weights. ComfyUI is only the host that loads it.
 
 ## Install
@@ -117,7 +117,7 @@ You can also open them from [`example_workflows/`](example_workflows):
 | File | Pipeline |
 |---|---|
 | `phosphor_botanical_txt2img.json` | Qwen-Image-Edit-2509 draws an engraving on a blank white canvas → LCD |
-| `phosphor_botanical_edit.json` | Your photo → engraving (Qwen-Image-Edit-2509) → LCD. Pick the photo in `LoadImage`. |
+| `phosphor_botanical_edit.json` | Your photo → engraving (Qwen-Image-Edit-2509) → LCD. Pick the photo in `LoadImage`. The engraving keeps the photo's aspect ratio; the LCD stage crops it to 3:2 around the center. |
 
 `.json` is the UI format; `.api.json` is the same graph for `POST /prompt`.
 
@@ -161,7 +161,8 @@ Stage A (line art)
   edit:    LoadImage → ImageScaleToTotalPixels(1 MP) ──┤
                                            TextEncodeQwenImageEditPlus (+ empty negative)
   UNETLoader(edit 2509 fp8) → LoraLoaderModelOnly(Lightning 8 steps) → ModelSamplingAuraFlow(3)
-  → KSampler(8 steps, cfg 1, euler/simple) ← EmptySD3LatentImage → VAEDecode → SaveImage(lineart)
+  → KSampler(8 steps, cfg 1, euler/simple) → VAEDecode → SaveImage(lineart)
+      latent: txt2img EmptySD3LatentImage(1216x832), edit VAEEncode(scaled photo), so it keeps the photo's size
 
 Stage B (LCD)
   ImageScale(area, 480x320, crop center)
@@ -238,7 +239,7 @@ and sky hatching, so bayer-4 is the safer choice there. All images in this READM
 ## Experiment runner
 
 [`tools/phosphor.py`](tools/phosphor.py) builds the graphs in Python and runs experiments through a
-running ComfyUI server over HTTP (`127.0.0.1:8188`). It also makes contact sheets and regenerates
+running ComfyUI server over HTTP (`127.0.0.1:8188`; change it with `--server HOST:PORT` or `COMFYUI_SERVER`). It also makes contact sheets and regenerates
 `example_workflows/`. It needs only the standard library and Pillow. It uses the ComfyUI folder only
 to copy images into `input/` and read results from `output/`.
 

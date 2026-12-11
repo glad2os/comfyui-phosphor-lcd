@@ -17,6 +17,7 @@ three small custom nodes with no extra dependencies, plus ready-made botanical e
 
 - [Gallery](#gallery)
 - [Wallpapers](#wallpapers)
+- [Video](#video)
 - [Nodes](#nodes)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -70,6 +71,15 @@ upscales ×4 to the native screen size. The panel sits top-right, below the menu
 ```sh
 python tools/phosphor.py wallpaper --screen 2560x1600 --scale 4
 ```
+
+## Video
+
+<p align="center"><img src="docs/video_lake.gif" alt="Looping LCD video of the lake: boiling Bayer dither, ticking sensor readout, crawling scanlines" width="100%"></p>
+
+A 4-second seamless loop of the lake with minimal motion: the `bayer-4` dither boils slightly, the sensor
+readout ticks with a blinking cursor, the scanlines crawl and a refresh band sweeps down the screen.
+The preview is 960×640 (LCD pixels ×2); the `video` command writes 1440×960 MP4 and GIF,
+see [Video loops](#video-loops).
 
 ## Nodes
 

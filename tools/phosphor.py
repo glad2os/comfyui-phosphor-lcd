@@ -12,6 +12,7 @@ holds custom_nodes/ when this pack is cloned there; override it with --comfy PAT
   python phosphor.py grids           # Stage B experiments + contact sheets
   python phosphor.py wallpaper       # wide scenes -> desktop wallpapers at native screen size
   python phosphor.py video           # line art -> short looping LCD video (local, no ComfyUI; needs ffmpeg)
+  python phosphor.py desk status     # control Phosphor Desk, the live wallpaper app (macos/PhosphorDesk)
 """
 
 import argparse
@@ -19,11 +20,13 @@ import json
 import os
 import math
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -468,6 +471,281 @@ def contact_sheet(rows, target, title, cell_w=720):
     print(f"sheet -> {target}")
 
 
+# ---------------------------------------------------------------- Phosphor Desk (macos/PhosphorDesk) control
+
+DESK_DIR = Path.home() / "Library" / "Application Support" / "PhosphorDesk"
+DESK_CONFIG = DESK_DIR / "config.json"
+DESK_STATE = DESK_DIR / "state.json"
+DESK_GALLERY = DESK_DIR / "Gallery"
+DESK_BUNDLE_ID = "local.phosphor-desk"
+DESK_APP = HERE.parent / "macos" / "PhosphorDesk" / "build" / "PhosphorDesk.app"
+DESK_CHOICES = {"render.dither": DITHERS, "readout.corner": ["top-left", "top-right", "bottom-left", "bottom-right"]}
+DESK_FIELDS = ["TMP", "CPU", "GPU", "MEM", "PWR", "FAN", "BAT", "CLK"]
+DESK_INT_KEYS = {"render.lcdWidth", "animation.fps", "animation.boilEvery"}
+
+
+def desk_graph(scene, seed, width=WALL_BASE[0], height=WALL_BASE[1]):
+    """The wallpaper graph Phosphor Desk runs: Qwen draws the scene on a white canvas, as `wallpaper` does."""
+    g = Graph()
+    canvas = g.add("EmptyImage", width=width, height=height, batch_size=1, color=0xFFFFFF)
+    image = qwen_edit(g, CANVAS_INSTRUCTION.format(subject=scene + WALL_STYLE), [canvas, 0], seed, width, height)
+    g.add("SaveImage", images=[image, 0], filename_prefix=f"{OUT_SUB}/desk")
+    return g
+
+
+def desk_canvas(aspect):
+    """About 1.5 MP at the screen's aspect, sides multiples of 16; the same rule as the app's Generator.canvas."""
+    area = WALL_BASE[0] * WALL_BASE[1]
+    w = round((area * aspect) ** 0.5 / 16) * 16
+    return w, round(area / w / 16) * 16
+
+
+def desk_load():
+    if not DESK_CONFIG.exists():
+        sys.exit(f"no {DESK_CONFIG}: launch Phosphor Desk once (python tools/phosphor.py desk on) so it writes its settings")
+    return json.loads(DESK_CONFIG.read_text())
+
+
+def desk_save(cfg):
+    # Atomic replace: the app watches the folder and reloads only complete files.
+    tmp = DESK_CONFIG.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, DESK_CONFIG)
+
+
+def desk_state():
+    """The app's state.json, with running corrected to False when its pid is gone."""
+    try:
+        st = json.loads(DESK_STATE.read_text())
+    except (OSError, ValueError):
+        return {"running": False}
+    if st.get("running"):
+        try:
+            os.kill(int(st["pid"]), 0)
+        except (OSError, KeyError, ValueError):
+            st["running"] = False
+    return st
+
+
+def desk_items():
+    return sorted(p for p in DESK_GALLERY.glob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg")) if DESK_GALLERY.is_dir() else []
+
+
+def desk_sanitize(name):
+    out = "".join(c if c.isalnum() or c in "_-" else "_" for c in name.lower())[:60]
+    return out or "wallpaper"
+
+
+def desk_import(path, name=None, info=None):
+    """Copies an image into the gallery as PNG (a taken name gets a suffix); returns the gallery name."""
+    DESK_GALLERY.mkdir(parents=True, exist_ok=True)
+    base = desk_sanitize(name or Path(path).stem)
+    stem, n = base, 2
+    while (DESK_GALLERY / f"{stem}.png").exists():
+        stem, n = f"{base}_{n}", n + 1
+    with Image.open(path) as im:
+        im.convert("RGB").save(DESK_GALLERY / f"{stem}.png")
+    if info:
+        (DESK_GALLERY / f"{stem}.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
+    return stem
+
+
+def desk_launch():
+    if desk_state().get("running"):
+        return
+    # LaunchServices finds the app by bundle id wherever it was built or installed; fall back to the build folder.
+    if subprocess.run(["open", "-b", DESK_BUNDLE_ID], capture_output=True).returncode != 0:
+        if not DESK_APP.exists():
+            sys.exit(f"Phosphor Desk is not built: run {DESK_APP.parents[1] / 'build.sh'}")
+        subprocess.run(["open", str(DESK_APP)], check=True)
+    for _ in range(50):  # the app writes config.json and state.json on launch
+        if desk_state().get("running") and DESK_CONFIG.exists():
+            return
+        time.sleep(0.1)
+
+
+def desk_coerce(key, old, raw):
+    if isinstance(old, bool):
+        if raw.lower() in ("1", "true", "on", "yes"):
+            return True
+        if raw.lower() in ("0", "false", "off", "no"):
+            return False
+        sys.exit(f"{key}: expected on/off, got {raw!r}")
+    try:
+        # JSON writes 1.0 as 1, so only these keys are integers in the app; every other number may be fractional.
+        if key in DESK_INT_KEYS:
+            return int(raw)
+        if isinstance(old, (int, float)):
+            v = float(raw)
+            return int(v) if v.is_integer() else v
+    except ValueError:
+        sys.exit(f"{key}: expected {'a whole number' if key in DESK_INT_KEYS else 'a number'}, got {raw!r}")
+    if isinstance(old, list):
+        items = [x.strip().upper() for x in raw.split(",") if x.strip()]
+        bad = [x for x in items if x not in DESK_FIELDS]
+        if bad:
+            sys.exit(f"{key}: unknown fields {bad}; choose from {DESK_FIELDS}")
+        return items
+    if key in DESK_CHOICES and raw not in DESK_CHOICES[key]:
+        sys.exit(f"{key}: choose from {DESK_CHOICES[key]}")
+    return raw
+
+
+def desk_flat(d, prefix=""):
+    for k, v in sorted(d.items()):
+        if isinstance(v, dict):
+            yield from desk_flat(v, f"{prefix}{k}.")
+        else:
+            yield f"{prefix}{k}", v
+
+
+def desk_fetch_run(g, timeout):
+    """Queues the graph and downloads its SaveImage result over /view, so no ComfyUI folder is needed."""
+    save = next(i for i, n in g.nodes.items() if n["class_type"] == "SaveImage")
+    try:
+        prompt_id = http_json("/prompt", {"prompt": g.nodes, "client_id": uuid.uuid4().hex})["prompt_id"]
+    except urllib.error.HTTPError as e:
+        sys.exit(f"graph rejected: {e.read().decode(errors='replace')}")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        entry = http_json(f"/history/{prompt_id}").get(prompt_id)
+        if entry and entry["status"].get("status_str") == "error":
+            sys.exit(json.dumps(entry["status"]["messages"], indent=2))
+        if entry and entry.get("outputs"):
+            meta = entry["outputs"][save]["images"][0]
+            query = urllib.parse.urlencode({k: meta[k] for k in ("filename", "subfolder", "type")})
+            with urllib.request.urlopen(f"http://{SERVER}/view?{query}", timeout=60) as resp:
+                return resp.read()
+        time.sleep(2)
+    sys.exit(f"timeout waiting for {prompt_id}")
+
+
+def cmd_desk(args):
+    sub = args.desk_cmd
+    if sub == "graph":
+        # Template for the app's build: the scene and the canvas size are filled in at run time.
+        print(json.dumps(desk_graph("{{SCENE}}", 0).nodes, indent=2))
+        return
+    if sub in ("on", "launch"):
+        desk_launch()
+        if sub == "on":
+            cfg = desk_load()
+            cfg["enabled"] = True
+            desk_save(cfg)
+        print("Phosphor Desk is running" + (", live wallpaper on" if sub == "on" else ""))
+        return
+    if sub == "quit":
+        st = desk_state()
+        if st.get("running"):
+            os.kill(int(st["pid"]), signal.SIGTERM)  # the app treats it as Quit
+            for _ in range(50):
+                if not desk_state().get("running"):
+                    break
+                time.sleep(0.1)
+        print("Phosphor Desk quit")
+        return
+    if sub == "import":
+        names = [desk_import(p) for p in args.paths]
+        print("added " + ", ".join(names))
+        return
+    cfg = desk_load()
+    if sub == "off":
+        cfg["enabled"] = False
+        desk_save(cfg)
+        print("live wallpaper off" + (" (the system wallpaper still shows the same art)" if cfg.get("systemWallpaper") else ""))
+    elif sub == "status":
+        st = desk_state()
+        print(f"app        {'running, pid ' + str(st.get('pid')) if st.get('running') else 'not running'}")
+        print(f"wallpaper  {cfg.get('image')}  ({'live' if cfg.get('enabled') else 'off'}, {len(desk_items())} in the gallery)")
+        if st.get("screen"):
+            print(f"screen     {st['screen'][0]}x{st['screen'][1]}")
+        if st.get("running") and st.get("generating"):
+            pct = f" {st['progress'] * 100:.0f}%" if st.get("progress") is not None else ""
+            print(f"generating {st['generating']}{pct}")
+        if st.get("running") and st.get("loginItem"):
+            hint = {"requiresApproval": " (approve it in System Settings > General > Login Items)"}.get(st["loginItem"], "")
+            print(f"login item {st['loginItem']}{hint}")
+        if st.get("error"):
+            print(f"last error {st['error']}")
+        print(f"config     {DESK_CONFIG}")
+    elif sub == "get":
+        flat = dict(desk_flat(cfg))
+        keys = args.keys or list(flat)
+        for k in keys:
+            if k not in flat:
+                sys.exit(f"unknown key {k}; see `desk get` for all keys")
+            v = flat[k]
+            print(f"{k} = {','.join(v) if isinstance(v, list) else json.dumps(v)}")
+    elif sub == "set":
+        for pair in args.pairs:
+            key, sep, raw = pair.partition("=")
+            if not sep:
+                sys.exit(f"expected key=value, got {pair!r}")
+            *parents, leaf = key.split(".")
+            node = cfg
+            for p in parents:
+                node = node.get(p) if isinstance(node.get(p), dict) else sys.exit(f"unknown key {key}; see `desk get`")
+            if leaf not in node or isinstance(node[leaf], dict):
+                sys.exit(f"unknown key {key}; see `desk get`")
+            node[leaf] = desk_coerce(key, node[leaf], raw)
+            print(f"{key} = {node[leaf]}")
+        desk_save(cfg)
+    elif sub == "list":
+        for p in desk_items():
+            sidecar = p.with_suffix(".json")
+            scene = json.loads(sidecar.read_text()).get("scene", "") if sidecar.exists() else ""
+            mark = "*" if p.stem == cfg.get("image") else " "
+            print(f"{mark} {p.stem:32} {scene[:70]}")
+    elif sub == "use":
+        target = Path(args.image)
+        if target.is_file():
+            name = desk_import(target)
+        elif (DESK_GALLERY / f"{args.image}.png").exists() or any(p.stem == args.image for p in desk_items()):
+            name = args.image
+        else:
+            sys.exit(f"{args.image}: not a file and not in the gallery (see `desk list`)")
+        cfg["image"] = name
+        desk_save(cfg)
+        print(f"wallpaper: {name}")
+    elif sub == "generate":
+        global SERVER
+        if not args.server_given:
+            SERVER = cfg.get("comfy", {}).get("server", SERVER)
+        if args.size:
+            w, h = (int(v) for v in args.size.lower().split("x"))
+        else:
+            screen = desk_state().get("screen") or [16, 10]
+            w, h = desk_canvas(screen[0] / screen[1])
+        seed = args.seed if args.seed is not None else int.from_bytes(os.urandom(4), "big") % 1_000_000_000
+        try:
+            http_json("/system_stats", timeout=4)
+        except OSError:
+            sys.exit(f"ComfyUI is not reachable at {SERVER}: start it, or pass --server / set comfy.server")
+        print(f"generating {w}x{h}, seed {seed} on {SERVER} (several minutes)…", flush=True)
+        data = timed_bytes(lambda: desk_fetch_run(desk_graph(args.scene, seed, w, h), args.timeout))
+        tmp = DESK_DIR / f".generate-{uuid.uuid4().hex}.png"
+        tmp.write_bytes(data)
+        try:
+            info = {"scene": args.scene, "seed": seed, "size": f"{w}x{h}", "source": "comfyui qwen-image-edit",
+                    "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            name = desk_import(tmp, args.name or args.scene[:40], info)
+        finally:
+            tmp.unlink(missing_ok=True)
+        print(f"added {name} to the gallery")
+        if args.use:
+            cfg = desk_load()
+            cfg["image"] = name
+            desk_save(cfg)
+            print(f"wallpaper: {name}")
+
+
+def timed_bytes(fn):
+    t = time.monotonic()
+    out = fn()
+    print(f"done in {time.monotonic() - t:.0f}s", flush=True)
+    return out
+
+
 # ---------------------------------------------------------------- UI export
 
 def to_ui(nodes, info):
@@ -605,14 +883,42 @@ def main():
     v.add_argument("--no-readout", action="store_true")
     v.add_argument("--gif", action="store_true", help="also write a one-loop GIF")
     v.set_defaults(fn=cmd_video)
+    d = sub.add_parser("desk", help="control Phosphor Desk, the live LCD wallpaper app in macos/PhosphorDesk",
+                       description="Edit Phosphor Desk's config.json (the app follows it live), manage its gallery and generate new wallpapers.")
+    ds = d.add_subparsers(dest="desk_cmd", required=True)
+    ds.add_parser("status", help="app, wallpaper, screen and a generation in progress")
+    ds.add_parser("on", help="start the app if needed and turn the live wallpaper on")
+    ds.add_parser("off", help="turn the live wallpaper off (the app stays in the menu bar)")
+    ds.add_parser("launch", help="start the app without changing settings")
+    ds.add_parser("quit", help="quit the app")
+    g_ = ds.add_parser("get", help="print settings as key = value")
+    g_.add_argument("keys", nargs="*", help="dotted keys such as render.dither; default: all")
+    s_ = ds.add_parser("set", help="change settings: key=value ... (see `desk get` for keys)")
+    s_.add_argument("pairs", nargs="+", metavar="key=value",
+                    help="e.g. render.dither=bayer-4 animation.boil=0 readout.fields=TMP,CPU,PWR launchAtLogin=on")
+    ds.add_parser("list", help="the gallery; * marks the current wallpaper")
+    u_ = ds.add_parser("use", help="switch to a gallery wallpaper, or import an image file and switch to it")
+    u_.add_argument("image", help="gallery name or image path (line art, before the LCD stage)")
+    i_ = ds.add_parser("import", help="copy line-art images into the gallery")
+    i_.add_argument("paths", nargs="+")
+    gen = ds.add_parser("generate", help="draw a new wallpaper with Qwen in ComfyUI and add it to the gallery")
+    gen.add_argument("scene", help="what to draw, e.g. 'a wide botanical engraving of reeds over a pond, empty paper above'")
+    gen.add_argument("--name", help="gallery name (default: from the scene)")
+    gen.add_argument("--seed", type=int)
+    gen.add_argument("--size", help="canvas WxH (default: ~1.5 MP at the screen's aspect)")
+    gen.add_argument("--use", action="store_true", help="switch to it when done")
+    gen.add_argument("--timeout", type=int, default=3600)
+    ds.add_parser("graph", help="print the API graph template the app is built with")
+    d.set_defaults(fn=cmd_desk)
     a = p.parse_args()
     global COMFY, SERVER
     if a.comfy:
         COMFY = a.comfy.resolve()
     if a.server:
         SERVER = a.server
-    # export only talks HTTP and video runs locally; every other command copies into input/ and reads output/.
-    if a.cmd not in ("export", "video") and not ((COMFY / "input").is_dir() and (COMFY / "output").is_dir()):
+    a.server_given = bool(a.server)
+    # export and desk only talk HTTP and video runs locally; every other command copies into input/ and reads output/.
+    if a.cmd not in ("export", "video", "desk") and not ((COMFY / "input").is_dir() and (COMFY / "output").is_dir()):
         sys.exit(f"{COMFY} does not look like a ComfyUI folder (no input/ and output/). "
                  "Pass --comfy /path/to/ComfyUI or set COMFYUI_PATH.")
     a.fn(a)

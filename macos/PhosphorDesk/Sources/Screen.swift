@@ -1,52 +1,60 @@
 // The LCD itself: line art -> luminance levels -> 1-bit dither with a little per-step noise ("boiling"),
 // plus the sensor panel, painted in two colors at LCD resolution. Same math as the node pack and
-// tools/phosphor.py video: PhosphorQuantize's threshold remap, Floyd-Steinberg or Bayer, PhosphorReadout's panel.
+// tools/phosphor.py video: PhosphorQuantize's threshold remap and dithers, PhosphorReadout's panel.
+import AppKit
 import CoreGraphics
-import Foundation
-
-enum Dither: String, CaseIterable {
-    case floydSteinberg = "floyd-steinberg", bayer4 = "bayer-4"
-}
 
 final class LCDScreen {
-    static let inkSRGB: [CGFloat] = [0x5f / 255, 0xe3 / 255, 0x7a / 255, 1]
-    static let screenSRGB: [CGFloat] = [0x0b / 255, 0x1a / 255, 0x10 / 255, 1]
-    static let threshold = 0.42
-    static let noiseSigma: Float = 7      // grey levels, as video --boil
     static let noiseFields = 8
 
     let width: Int, height: Int
     // Pixels are written in the display's color space, so Core Animation uploads them without a per-frame conversion.
-    private let colorSpace: CGColorSpace
+    let colorSpace: CGColorSpace
     private let ink: UInt32, paper: UInt32
+    private let dither: String
     private var level: [Float]            // 0...255 after the threshold remap
     private var noise: [[Float]] = []
     private var buffer: [Float]
     private var pixels: [UInt32]
-    private let bayer: [Float]
+    private let ordered: [Float]          // Bayer thresholds in grey levels, empty for the other dithers
+    private let orderedSize: Int
 
-    init(source: CGImage, width: Int, height: Int, colorSpace: CGColorSpace) {
+    init(source: CGImage, width: Int, height: Int, render: Config.Render, boil: Double, colorSpace: CGColorSpace) {
         self.width = width
         self.height = height
         self.colorSpace = colorSpace.model == .rgb ? colorSpace : CGColorSpace(name: CGColorSpace.sRGB)!
-        ink = LCDScreen.pixel(LCDScreen.inkSRGB, in: self.colorSpace)
-        paper = LCDScreen.pixel(LCDScreen.screenSRGB, in: self.colorSpace)
-        level = LCDScreen.levels(of: source, width: width, height: height)
+        ink = LCDScreen.pixel(hex: render.ink, fallback: 0x5fe37a, in: self.colorSpace)
+        paper = LCDScreen.pixel(hex: render.screen, fallback: 0x0b1a10, in: self.colorSpace)
+        dither = Config.dithers.contains(render.dither) ? render.dither : "floyd-steinberg"
+        level = LCDScreen.levels(of: source, width: width, height: height, threshold: min(max(render.threshold, 0.01), 0.99))
         buffer = [Float](repeating: 0, count: width * height)
         pixels = [UInt32](repeating: 0, count: width * height)
-        // Bayer 4x4 thresholds (m + 0.5) / 16, the node's matrix, scaled to grey levels.
-        bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map { ($0 + 0.5) / 16 * 255 }
-        var rng = SystemRandomNumberGenerator()
-        for _ in 0..<LCDScreen.noiseFields {
-            // Sum of three uniforms is close enough to a gaussian for grain.
-            noise.append((0..<(width * height)).map { _ in
-                (Float.random(in: -1...1, using: &rng) + Float.random(in: -1...1, using: &rng) + Float.random(in: -1...1, using: &rng)) * LCDScreen.noiseSigma
-            })
+        if dither.hasPrefix("bayer-"), let n = Int(dither.dropFirst(6)) {
+            // The node's matrix: recursive 2x2 Bayer, thresholds (m + 0.5) / n^2.
+            var m: [[Int]] = [[0]]
+            while m.count < n {
+                m = m.map { r in r.map { 4 * $0 } + r.map { 4 * $0 + 2 } } + m.map { r in r.map { 4 * $0 + 3 } + r.map { 4 * $0 + 1 } }
+            }
+            ordered = m.flatMap { $0 }.map { (Float($0) + 0.5) / Float(n * n) * 255 }
+            orderedSize = n
+        } else {
+            ordered = []
+            orderedSize = 0
+        }
+        if boil > 0 {
+            var rng = SystemRandomNumberGenerator()
+            let sigma = Float(boil)
+            for _ in 0..<LCDScreen.noiseFields {
+                // Sum of three uniforms is close enough to a gaussian for grain.
+                noise.append((0..<(width * height)).map { _ in
+                    (Float.random(in: -1...1, using: &rng) + Float.random(in: -1...1, using: &rng) + Float.random(in: -1...1, using: &rng)) * sigma
+                })
+            }
         }
     }
 
-    /// Aspect-fill the source into a grey buffer (center crop) and remap like PhosphorQuantize with threshold 0.42.
-    private static func levels(of image: CGImage, width: Int, height: Int) -> [Float] {
+    /// Aspect-fill the source into a grey buffer (center crop) and apply PhosphorQuantize's threshold remap.
+    private static func levels(of image: CGImage, width: Int, height: Int, threshold t: Double) -> [Float] {
         var grey = [UInt8](repeating: 255, count: width * height)
         let scale = max(Double(width) / Double(image.width), Double(height) / Double(image.height))
         let w = Double(image.width) * scale, h = Double(image.height) * scale
@@ -56,7 +64,6 @@ final class LCDScreen {
             ctx.interpolationQuality = .high
             ctx.draw(image, in: CGRect(x: (Double(width) - w) / 2, y: (Double(height) - h) / 2, width: w, height: h))
         }
-        let t = threshold
         return grey.map { v in
             let y = Double(v) / 255
             let l = t <= 0.5 ? y / (2 * t) : 1 - (1 - y) / (2 * (1 - t))
@@ -64,10 +71,10 @@ final class LCDScreen {
         }
     }
 
-    /// One frame: dither with noise field `step` (nil: no boiling), then the panel. Returns an RGBA image.
-    func render(dither: Dither, step: Int?, panel: [String], marginTop: Int, marginRight: Int) -> CGImage {
-        let n = width, h = height, ink = ink, paper = paper
-        let field: [Float]? = step.map { noise[$0 % noise.count] }
+    /// One frame: dither with noise field `step` (nil: no boiling), then the panel. Returns an RGBX image.
+    func render(step: Int?, panel: [String], corner: String, margins: (top: Int, bottom: Int, side: Int)) -> CGImage {
+        let n = width, h = height, ink = ink, paper = paper, size = orderedSize
+        let field: [Float]? = noise.isEmpty ? nil : step.map { noise[$0 % noise.count] }
         // Unsafe buffers: the checked array accessors cost more than the dither itself at ~500k pixels.
         level.withUnsafeBufferPointer { level in
         buffer.withUnsafeMutableBufferPointer { buf in
@@ -80,8 +87,7 @@ final class LCDScreen {
             } else {
                 for i in 0..<(n * h) { buf[i] = level[i] }
             }
-            switch dither {
-            case .floydSteinberg:
+            if dither == "floyd-steinberg" {
                 for y in 0..<h {
                     let last = y + 1 == h
                     for x in 0..<n {
@@ -97,33 +103,37 @@ final class LCDScreen {
                         }
                     }
                 }
-            case .bayer4:
-                bayer.withUnsafeBufferPointer { t in
+            } else if size > 0 {
+                ordered.withUnsafeBufferPointer { t in
                     for y in 0..<h {
+                        let row = (y % size) * size
                         for x in 0..<n {
                             let i = y * n + x
-                            px[i] = buf[i] >= t[(y & 3) * 4 + (x & 3)] ? paper : ink
+                            px[i] = buf[i] >= t[row + x % size] ? paper : ink
                         }
                     }
                 }
+            } else {  // "none": a plain threshold at mid-grey
+                for i in 0..<(n * h) { px[i] = buf[i] >= 127.5 ? paper : ink }
             }
         }
         }
         }
-        drawPanel(panel, marginTop: marginTop, marginRight: marginRight)
+        drawPanel(panel, corner: corner, margins: margins)
         return image()
     }
 
-    /// PhosphorReadout's layout: 2 px padding, 1 px frame, screen-colored fill, top-right corner.
-    private func drawPanel(_ lines: [String], marginTop: Int, marginRight: Int) {
+    /// PhosphorReadout's layout: 2 px padding, 1 px frame, screen-colored fill, in the given corner.
+    private func drawPanel(_ lines: [String], corner: String, margins: (top: Int, bottom: Int, side: Int)) {
         guard !lines.isEmpty else { return }
         let cols = lines.map(\.unicodeScalars.count).max()!
         let pad = 2
         let w = cols * PixelFont.width + 2 * pad
         let h = lines.count * PixelFont.height + (lines.count - 1) * PixelFont.lineGap + 2 * pad
-        let x0 = width - marginRight - w, y0 = marginTop
-        for y in max(0, y0)..<min(height, y0 + h) {
-            for x in max(0, x0)..<min(width, x0 + w) {
+        let x0 = corner.hasSuffix("left") ? margins.side : width - margins.side - w
+        let y0 = corner.hasPrefix("top") ? margins.top : height - margins.bottom - h
+        for y in max(0, y0)..<max(max(0, y0), min(height, y0 + h)) {
+            for x in max(0, x0)..<max(max(0, x0), min(width, x0 + w)) {
                 let edge = y == y0 || y == y0 + h - 1 || x == x0 || x == x0 + w - 1
                 pixels[y * width + x] = edge ? ink : paper
             }
@@ -151,11 +161,24 @@ final class LCDScreen {
                        provider: CGDataProvider(data: data)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
 
-    /// An sRGB color as an RGBX pixel in `space` (memory order R, G, B, X).
-    private static func pixel(_ srgb: [CGFloat], in space: CGColorSpace) -> UInt32 {
+    /// A "#rrggbb" sRGB color as an RGBX pixel in `space` (memory order R, G, B, X).
+    private static func pixel(hex: String, fallback: UInt32, in space: CGColorSpace) -> UInt32 {
+        let rgb = parseHex(hex) ?? fallback
+        let srgb = [CGFloat((rgb >> 16) & 0xff) / 255, CGFloat((rgb >> 8) & 0xff) / 255, CGFloat(rgb & 0xff) / 255, 1]
         let color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: srgb)!
         let c = color.converted(to: space, intent: .defaultIntent, options: nil)?.components ?? srgb
         let byte = { (v: CGFloat) in UInt32((min(max(v, 0), 1) * 255).rounded()) }
         return (byte(c[0]) << 24 | byte(c[1]) << 16 | byte(c[2]) << 8 | 0xff).bigEndian
+    }
+
+    static func parseHex(_ hex: String) -> UInt32? {
+        let s = hex.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "#", with: "")
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        return v
+    }
+
+    static func nsColor(hex: String, fallback: UInt32, alpha: CGFloat = 1) -> NSColor {
+        let v = parseHex(hex) ?? fallback
+        return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: alpha)
     }
 }

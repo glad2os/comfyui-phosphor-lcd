@@ -1,13 +1,18 @@
 #!/bin/sh
 # Build Phosphor Desk.app with the Command Line Tools only (no Xcode project): swiftc, a plist, an ad-hoc signature.
+#   build.sh            -> build/PhosphorDesk.app
+#   build.sh install    -> also copy it to ~/Applications (a stable place for "Launch at login")
 set -eu
 cd "$(dirname "$0")"
 APP=build/PhosphorDesk.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/PhosphorDesk" -framework AppKit -framework IOKit -framework QuartzCore
-# Default line art; pick another from the menu bar (Open Line Art…) or pass a path as the first argument.
+swiftc -O -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/PhosphorDesk" \
+  -framework AppKit -framework IOKit -framework QuartzCore -framework SwiftUI -framework ServiceManagement
+# The first wallpaper in a fresh gallery; more come from Settings, `phosphor.py desk import` or ComfyUI.
 cp ../../docs/lineart_mushrooms_fern.png "$APP/Contents/Resources/lineart.png"
+# The ComfyUI graph for new wallpapers comes from the dev tool, so the app and `desk generate` draw the same way.
+python3 ../../tools/phosphor.py desk graph > "$APP/Contents/Resources/wallpaper.api.json"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -15,13 +20,23 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleIdentifier</key><string>local.phosphor-desk</string>
   <key>CFBundleName</key><string>Phosphor Desk</string>
+  <key>CFBundleDisplayName</key><string>Phosphor Desk</string>
   <key>CFBundleExecutable</key><string>PhosphorDesk</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>0.2</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
 </plist>
 PLIST
 codesign --force --sign - "$APP" >/dev/null
 echo "built $APP"
+if [ "${1:-}" = "install" ]; then
+  mkdir -p "$HOME/Applications"
+  rm -rf "$HOME/Applications/PhosphorDesk.app"
+  cp -R "$APP" "$HOME/Applications/"
+  echo "installed $HOME/Applications/PhosphorDesk.app"
+fi

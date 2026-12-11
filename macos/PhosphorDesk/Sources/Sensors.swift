@@ -16,7 +16,8 @@ struct Readings {
     var battery: Int?         // %
 }
 
-final class Sensors {
+// Used only from the app's serial sensor queue.
+final class Sensors: @unchecked Sendable {
     private var lastTicks: [(busy: UInt64, total: UInt64)] = []
     private let hid = HIDTemperatures()
     private let smc = SMC()

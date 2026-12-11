@@ -269,18 +269,21 @@ On an Apple M3 Pro a Qwen frame takes about 7–9 minutes at 8 steps; an LCD pas
 `video` turns line art (the image before the LCD stage) into a short seamless loop with minimal motion:
 the dither boils slightly in the inked areas, the sensor readout ticks with a blinking cursor, the
 scanlines crawl, a soft refresh band sweeps down the screen and the glow flickers a little. It repeats the
-LCD stage with Pillow (Floyd-Steinberg, as in `PhosphorQuantize`), so it runs without ComfyUI. It needs
+LCD stage with Pillow, with the same dithers as `PhosphorQuantize`, so it runs without ComfyUI. It needs
 ffmpeg on `PATH`.
 
 ```sh
 python tools/phosphor.py video                          # every results/base_*.png and edit_*.png
 python tools/phosphor.py video my_lineart.png --gif     # one file, plus a one-loop GIF
 python tools/phosphor.py video my_lineart.png --boil 0 --no-readout   # still dither, no sensor panel
+python tools/phosphor.py video my_photo_edit.png --dither bayer-4       # ordered dither, as in the lake above
 ```
 
 The default is a 4 s loop at 12 fps, written four times into a 1440×960 MP4 (`--seconds`, `--fps`,
 `--repeat`). `--boil` sets the noise added before dithering and `--boil-every` how often it changes.
-Photo edits with many mid-tones boil more and make larger files than clean line art.
+`--dither` takes the node's options (default `floyd-steinberg`). Photo edits with many mid-tones boil
+more and make larger files than clean line art; `bayer-4` keeps the pattern steadier and the file
+smaller (the lake loop: 8.7 MB instead of 22 MB with Floyd-Steinberg).
 
 ## License
 

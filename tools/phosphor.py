@@ -279,6 +279,29 @@ def lcd_level_lut(threshold=0.42):
     return lut
 
 
+def video_quantize(level, dither):
+    """PhosphorQuantize on a level image (0..255 after lcd_level_lut): a mask with paper white.
+    Floyd-Steinberg is Pillow's, as in the node; Bayer tiles the node's (m + 0.5) / n^2 thresholds."""
+    if dither == "floyd-steinberg":
+        return level.convert("1")
+    if dither == "none":
+        thresholds = Image.new("L", level.size, 128)
+    else:
+        m = [[0]]
+        while len(m) < int(dither.split("-")[1]):
+            m = [[4 * v for v in r] + [4 * v + 2 for v in r] for r in m] + [[4 * v + 3 for v in r] + [4 * v + 1 for v in r] for r in m]
+        n = len(m)
+        tile = Image.new("L", (n, n))
+        # level >= t * 255 with an integer level is level >= ceil(t * 255).
+        tile.putdata([math.ceil((v + 0.5) / n ** 2 * 255) for r in m for v in r])
+        thresholds = Image.new("L", level.size)
+        for y in range(0, level.height, n):
+            for x in range(0, level.width, n):
+                thresholds.paste(tile, (x, y))
+    # thresholds - level clamps to 0 exactly where level >= threshold, which is paper.
+    return ImageChops.subtract(thresholds, level).point(lambda v: 255 if v == 0 else 0).convert("1")
+
+
 def video_readout(screen, t, cursor, fg, bg):
     """PhosphorReadout's panel (top-right, margin 4) with values that drift and return to the start at t = 1."""
     tmp = 21.4 + 0.15 * math.sin(2 * math.pi * t)
@@ -297,9 +320,9 @@ def video_readout(screen, t, cursor, fg, bg):
     d.multiline_text((x + pad - x0, y + pad - y0), text, fill=fg, font=font, spacing=2)
 
 
-def video_frames(src, frames, width, height, scale, boil, boil_every, glow, glow_strength, scanlines, readout):
-    """Yield the loop's frames: the same LCD stage as lcd() (area downscale with center crop, Floyd-Steinberg as in
-    PhosphorQuantize, readout, nearest upscale, screen-blended glow, scanlines), plus minimal motion:
+def video_frames(src, frames, width, height, scale, dither, boil, boil_every, glow, glow_strength, scanlines, readout):
+    """Yield the loop's frames: the same LCD stage as lcd() (area downscale with center crop, PhosphorQuantize's
+    dithers, readout, nearest upscale, screen-blended glow, scanlines), plus minimal motion:
     a boiling dither, ticking readout and blinking cursor, scanlines crawling one pixel every 4 frames,
     a soft refresh band and a slight glow flicker. Every cycle divides the loop, so the last frame meets the first."""
     fg, bg = ImageColor.getrgb(f"#{FG:06x}"), ImageColor.getrgb(f"#{BG:06x}")
@@ -320,7 +343,7 @@ def video_frames(src, frames, width, height, scale, boil, boil_every, glow, glow
             if key not in noise:  # effect_noise cannot be seeded: keep one field per boil step
                 noise[key] = Image.effect_noise((width, height), boil)
             lv = Image.composite(level, ImageChops.add(level, noise[key], offset=-128), paper)
-        screen = Image.composite(screen_img, ink_img, lv.convert("1"))
+        screen = Image.composite(screen_img, ink_img, video_quantize(lv, dither))
         if readout:
             video_readout(screen, t, cursor=(i // 6) % 2 == 0, fg=fg, bg=bg)
         big = screen.resize((W, H), Image.NEAREST)
@@ -349,7 +372,7 @@ def cmd_video(args):
         t0 = time.monotonic()
         stem = f"video_{src.stem}"
         with tempfile.TemporaryDirectory() as tmp:
-            for i, frame in enumerate(video_frames(src, frames, args.width, args.height, args.scale, args.boil, args.boil_every,
+            for i, frame in enumerate(video_frames(src, frames, args.width, args.height, args.scale, args.dither, args.boil, args.boil_every,
                                                    args.glow, 0.3, args.scanlines, not args.no_readout)):
                 frame.save(Path(tmp) / f"f{i:04d}.png")
             pattern = str(Path(tmp) / "f%04d.png")
@@ -574,6 +597,7 @@ def main():
     v.add_argument("--width", type=int, default=480)
     v.add_argument("--height", type=int, default=320)
     v.add_argument("--scale", type=int, default=3, help="nearest-neighbour upscale")
+    v.add_argument("--dither", default="floyd-steinberg", choices=DITHERS, help="bayer-N keeps the pattern steady between frames")
     v.add_argument("--boil", type=float, default=7.0, help="noise sigma in grey levels before dithering, 0 keeps the dither still")
     v.add_argument("--boil-every", type=int, default=2, help="re-dither every N frames")
     v.add_argument("--glow", type=int, default=6)

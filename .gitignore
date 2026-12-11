@@ -4,3 +4,5 @@ __pycache__/
 # tools/phosphor.py experiment output
 tools/results/
 tools/contact_sheets/
+# macos/PhosphorDesk build output
+macos/PhosphorDesk/build/

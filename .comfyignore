@@ -1,7 +1,9 @@
-# Not part of the node pack: the dev tool talks to a local ComfyUI over HTTP, docs are README images, tests run in CI.
+# Not part of the node pack: the dev tool talks to a local ComfyUI over HTTP, docs are README images, tests run in CI,
+# macos/ is a separate desktop app.
 tools/
 docs/
 .github/
 tests/
 AGENTS.md
 CLAUDE.md
+macos/

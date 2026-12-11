@@ -1,0 +1,248 @@
+{
+  "1": {
+    "class_type": "EmptyImage",
+    "inputs": {
+      "width": 1216,
+      "height": 832,
+      "batch_size": 1,
+      "color": 16777215
+    }
+  },
+  "2": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "qwen_image_edit_2509_fp8_e4m3fn.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "3": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": [
+        "2",
+        0
+      ],
+      "lora_name": "Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16.safetensors",
+      "strength_model": 1.0
+    }
+  },
+  "4": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "shift": 3.0
+    }
+  },
+  "5": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "type": "qwen_image"
+    }
+  },
+  "6": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "7": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": [
+        "5",
+        0
+      ],
+      "prompt": "On this blank white sheet, draw: botanical engraving line art of mushrooms and a fern, black ink on white paper, fine hatching, stippling, 19th century scientific illustration, clean contours, no color, no shading fills, white background. Pure black ink lines only, no grey tones, no text, no border.",
+      "vae": [
+        "6",
+        0
+      ],
+      "image1": [
+        "1",
+        0
+      ]
+    }
+  },
+  "8": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": [
+        "5",
+        0
+      ],
+      "prompt": "",
+      "vae": [
+        "6",
+        0
+      ],
+      "image1": [
+        "1",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+      "width": 1216,
+      "height": 832,
+      "batch_size": 1
+    }
+  },
+  "10": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "4",
+        0
+      ],
+      "seed": 20261211,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "latent_image": [
+        "9",
+        0
+      ],
+      "denoise": 1.0
+    }
+  },
+  "11": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "10",
+        0
+      ],
+      "vae": [
+        "6",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "phosphor-botanical/lineart"
+    }
+  },
+  "13": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "11",
+        0
+      ],
+      "upscale_method": "area",
+      "width": 480,
+      "height": 320,
+      "crop": "center"
+    }
+  },
+  "14": {
+    "class_type": "PhosphorQuantize",
+    "inputs": {
+      "image": [
+        "13",
+        0
+      ],
+      "dither": "floyd-steinberg",
+      "threshold": 0.42,
+      "ink": "#5fe37a",
+      "screen": "#0b1a10"
+    }
+  },
+  "15": {
+    "class_type": "PhosphorReadout",
+    "inputs": {
+      "image": [
+        "14",
+        0
+      ],
+      "text": "TMP  21.4 \u00b0C\nRH   87 %\nCO2  612 ppm\nLUX  140 lx",
+      "corner": "top-right",
+      "margin": 4,
+      "text_scale": 1,
+      "panel": true,
+      "color": "#5fe37a",
+      "background": "#0b1a10"
+    }
+  },
+  "16": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "15",
+        0
+      ],
+      "upscale_method": "nearest-exact",
+      "scale_by": 3.0
+    }
+  },
+  "17": {
+    "class_type": "ImageBlur",
+    "inputs": {
+      "image": [
+        "16",
+        0
+      ],
+      "blur_radius": 6,
+      "sigma": 3.0
+    }
+  },
+  "18": {
+    "class_type": "ImageBlend",
+    "inputs": {
+      "image1": [
+        "16",
+        0
+      ],
+      "image2": [
+        "17",
+        0
+      ],
+      "blend_factor": 0.3,
+      "blend_mode": "screen"
+    }
+  },
+  "19": {
+    "class_type": "PhosphorScanlines",
+    "inputs": {
+      "image": [
+        "18",
+        0
+      ],
+      "period": 3,
+      "thickness": 1,
+      "strength": 0.3,
+      "offset": 0
+    }
+  },
+  "20": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "19",
+        0
+      ],
+      "filename_prefix": "phosphor-botanical/lcd"
+    }
+  }
+}

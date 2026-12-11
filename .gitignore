@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+# tools/phosphor.py experiment output
+tools/results/
+tools/contact_sheets/

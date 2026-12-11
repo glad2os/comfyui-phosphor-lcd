@@ -1,0 +1,257 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "photo.png"
+    }
+  },
+  "2": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "megapixels": 1.0,
+      "resolution_steps": 16
+    }
+  },
+  "3": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "qwen_image_edit_2509_fp8_e4m3fn.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "4": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "lora_name": "Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16.safetensors",
+      "strength_model": 1.0
+    }
+  },
+  "5": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+      "model": [
+        "4",
+        0
+      ],
+      "shift": 3.0
+    }
+  },
+  "6": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "type": "qwen_image"
+    }
+  },
+  "7": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "8": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": [
+        "6",
+        0
+      ],
+      "prompt": "Convert this photo into a 19th century botanical engraving: black ink line art on plain white paper, clean contours, fine cross-hatching and stippling for shadows, no color, no grey fills, no gradients, white background. Keep the composition and the shapes of the plants.",
+      "vae": [
+        "7",
+        0
+      ],
+      "image1": [
+        "2",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": [
+        "6",
+        0
+      ],
+      "prompt": "",
+      "vae": [
+        "7",
+        0
+      ],
+      "image1": [
+        "2",
+        0
+      ]
+    }
+  },
+  "10": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+      "width": 1216,
+      "height": 832,
+      "batch_size": 1
+    }
+  },
+  "11": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "5",
+        0
+      ],
+      "seed": 20261211,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "positive": [
+        "8",
+        0
+      ],
+      "negative": [
+        "9",
+        0
+      ],
+      "latent_image": [
+        "10",
+        0
+      ],
+      "denoise": 1.0
+    }
+  },
+  "12": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "11",
+        0
+      ],
+      "vae": [
+        "7",
+        0
+      ]
+    }
+  },
+  "13": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "12",
+        0
+      ],
+      "filename_prefix": "phosphor-botanical/engraving"
+    }
+  },
+  "14": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "12",
+        0
+      ],
+      "upscale_method": "area",
+      "width": 480,
+      "height": 320,
+      "crop": "center"
+    }
+  },
+  "15": {
+    "class_type": "PhosphorQuantize",
+    "inputs": {
+      "image": [
+        "14",
+        0
+      ],
+      "dither": "floyd-steinberg",
+      "threshold": 0.42,
+      "ink": "#5fe37a",
+      "screen": "#0b1a10"
+    }
+  },
+  "16": {
+    "class_type": "PhosphorReadout",
+    "inputs": {
+      "image": [
+        "15",
+        0
+      ],
+      "text": "TMP  21.4 \u00b0C\nRH   87 %\nCO2  612 ppm\nLUX  140 lx",
+      "corner": "top-right",
+      "margin": 4,
+      "text_scale": 1,
+      "panel": true,
+      "color": "#5fe37a",
+      "background": "#0b1a10"
+    }
+  },
+  "17": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "16",
+        0
+      ],
+      "upscale_method": "nearest-exact",
+      "scale_by": 3.0
+    }
+  },
+  "18": {
+    "class_type": "ImageBlur",
+    "inputs": {
+      "image": [
+        "17",
+        0
+      ],
+      "blur_radius": 6,
+      "sigma": 3.0
+    }
+  },
+  "19": {
+    "class_type": "ImageBlend",
+    "inputs": {
+      "image1": [
+        "17",
+        0
+      ],
+      "image2": [
+        "18",
+        0
+      ],
+      "blend_factor": 0.3,
+      "blend_mode": "screen"
+    }
+  },
+  "20": {
+    "class_type": "PhosphorScanlines",
+    "inputs": {
+      "image": [
+        "19",
+        0
+      ],
+      "period": 3,
+      "thickness": 1,
+      "strength": 0.3,
+      "offset": 0
+    }
+  },
+  "21": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "20",
+        0
+      ],
+      "filename_prefix": "phosphor-botanical/lcd_edit"
+    }
+  }
+}

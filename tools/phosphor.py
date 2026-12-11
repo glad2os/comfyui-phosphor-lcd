@@ -10,6 +10,7 @@ is cloned there; override it with --comfy PATH or the COMFYUI_PATH environment v
   python phosphor.py photos          # stand-in "photos" for A2 (SDXL photoreal), skip if you have real ones
   python phosphor.py edit            # A2: Qwen-Image-Edit-2509 photo -> engraving
   python phosphor.py grids           # Stage B experiments + contact sheets
+  python phosphor.py wallpaper       # wide scenes -> desktop wallpapers at native screen size
 """
 
 import argparse
@@ -125,14 +126,14 @@ def photo_latent_size(image_name):
     return round(w * scale / 16) * 16, round(h * scale / 16) * 16
 
 
-def lcd(g, image, width=480, height=320, scale=3, dither="floyd-steinberg", glow=6, glow_strength=0.3, scanlines=0.3, readout=READOUT, readout_scale=1, fg=FG, bg=BG):
+def lcd(g, image, width=480, height=320, scale=3, dither="floyd-steinberg", glow=6, glow_strength=0.3, scanlines=0.3, readout=READOUT, readout_scale=1, readout_corner="top-right", readout_margin=4, fg=FG, bg=BG):
     """Stage B: downscale, 1-bit quantize and recolor, sensor readout, nearest upscale, phosphor glow, scanlines."""
     small = g.add("ImageScale", image=image, upscale_method="area", width=width, height=height, crop="center")
     # PhosphorQuantize (this pack): 1-bit dither against a fixed black/white palette, then recolor ink and screen.
     screen = g.add("PhosphorQuantize", image=[small, 0], dither=dither, threshold=0.42, ink=f"#{fg:06x}", screen=f"#{bg:06x}")
     if readout:
         # PhosphorReadout (this pack) draws at LCD resolution so the text gets the same pixels, glow and scanlines.
-        screen = g.add("PhosphorReadout", image=[screen, 0], text=readout, corner="top-right", margin=4, text_scale=readout_scale,
+        screen = g.add("PhosphorReadout", image=[screen, 0], text=readout, corner=readout_corner, margin=readout_margin, text_scale=readout_scale,
                        panel=True, color=f"#{fg:06x}", background=f"#{bg:06x}")
     big = g.add("ImageScaleBy", image=[screen, 0], upscale_method="nearest-exact", scale_by=float(scale))
     out = big
@@ -226,6 +227,46 @@ def cmd_edit(args):
         name = stage_input(photo)
         g = Graph()
         timed(f"edit {photo.stem}", lambda: save_result(run(g, [qwen_photo_edit(g, name, SEED), 0], f"edit_{photo.stem}"), f"edit_{photo.stem}"))
+
+
+WALL_BASE = (1536, 992)   # ~1.5 MP at a 16:10-ish desktop aspect
+WALL_SCENES = {
+    "forest_floor": "a wide panoramic botanical engraving of a forest floor: clusters of mushrooms, unfurling ferns and moss along the bottom edge, "
+                    "a fallen mossy log on the left, lichen-covered stones on the right, the upper half left as empty white paper",
+    "fern_frame": "a wide botanical engraving with large fern fronds and bracken reaching in from the left and right edges and the bottom corners, "
+                  "small mushrooms and moss at their base, the center of the sheet left as empty white paper",
+    "mushroom_plate": "a wide 19th century natural history plate: a row of seven different mushroom species standing on a thin strip of moss "
+                      "across the lower third, from tiny bonnets to a tall parasol mushroom, empty white paper above",
+}
+WALL_STYLE = ", black ink on white paper, fine hatching, stippling, clean contours, no color, no shading fills, no signature, no monogram"
+
+
+def cmd_wallpaper(args):
+    """Qwen draws each scene on a wide canvas once; the LCD pass renders it at the screen's native size."""
+    screen_w, screen_h = map(int, args.screen.lower().split("x"))
+    # LCD size rounds up so the integer upscale covers the screen; the extra rows are cropped evenly.
+    lcd_w, lcd_h = -(-screen_w // args.scale), -(-screen_h // args.scale)
+    for key in args.scenes or WALL_SCENES:
+        base = RESULTS / f"wall_base_{key}.png"
+        if not base.exists():
+            g = Graph()
+            canvas = g.add("EmptyImage", width=WALL_BASE[0], height=WALL_BASE[1], batch_size=1, color=0xFFFFFF)
+            image = qwen_edit(g, CANVAS_INSTRUCTION.format(subject=WALL_SCENES[key] + WALL_STYLE), [canvas, 0], SEED, *WALL_BASE)
+            timed(f"base {key}", lambda: save_result(run(g, [image, 0], f"wall_base_{key}"), base.stem))
+        name = stage_input(base)
+        for readout in (READOUT, None):
+            g = Graph()
+            load = g.add("LoadImage", image=name)
+            # Top-right, below the macOS menu bar (about 74 px on a Retina screen).
+            out = lcd(g, [load, 0], lcd_w, lcd_h, args.scale, dither=args.dither, glow=2 * args.scale,
+                      readout=readout, readout_corner="top-right", readout_margin=24)
+            tag = f"wall_{key}_{screen_w}x{screen_h}" + ("" if readout else "_clean")
+            src = run(g, [out, 0], tag)
+            im = Image.open(src)
+            left, top = (im.width - screen_w) // 2, (im.height - screen_h) // 2
+            RESULTS.mkdir(exist_ok=True)
+            im.crop((left, top, left + screen_w, top + screen_h)).save(RESULTS / f"{tag}.png")
+            print(f"{tag}.png", flush=True)
 
 
 def lcd_cell(base, prefix, **kw):
@@ -411,6 +452,12 @@ def main():
         s.add_argument("--scanlines", type=float, default=0.3, help="PhosphorScanlines strength, 0 disables")
         s.add_argument("--no-readout", action="store_true", help="leave out the PhosphorReadout sensor panel")
         s.set_defaults(fn=fn)
+    w = sub.add_parser("wallpaper")
+    w.add_argument("scenes", nargs="*", help=f"subset of {list(WALL_SCENES)}; default: all")
+    w.add_argument("--screen", default="3456x2234", help="native screen size, WxH (default: 16-inch MacBook Pro)")
+    w.add_argument("--scale", type=int, default=4, help="nearest-neighbour upscale; LCD pixels = screen / scale")
+    w.add_argument("--dither", default="floyd-steinberg", choices=DITHERS)
+    w.set_defaults(fn=cmd_wallpaper)
     a = p.parse_args()
     if a.comfy:
         global COMFY

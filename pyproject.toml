@@ -11,7 +11,5 @@ dependencies = []
 Repository = "https://github.com/glad2os/comfyui-phosphor-lcd"
 
 [tool.comfy]
-# TODO: fill in from registry.comfy.org before publishing.
-PublisherId = ""
+PublisherId = "glad2os"
 DisplayName = "Phosphor LCD"
-Icon = ""

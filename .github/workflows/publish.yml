@@ -1,0 +1,25 @@
+name: Publish to Comfy Registry
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  publish-node:
+    name: Publish custom node to the registry
+    runs-on: ubuntu-latest
+    # Forks have no access token; skip them instead of failing.
+    if: ${{ github.repository_owner == 'glad2os' }}
+    steps:
+      # The action checks out the repository itself.
+      - name: Publish custom node
+        uses: Comfy-Org/publish-node-action@1.0.1
+        with:
+          personal_access_token: ${{ secrets.COMFYUI_KEY }}

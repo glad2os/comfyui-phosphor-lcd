@@ -95,11 +95,16 @@
     }
   },
   "10": {
-    "class_type": "EmptySD3LatentImage",
+    "class_type": "VAEEncode",
     "inputs": {
-      "width": 1216,
-      "height": 832,
-      "batch_size": 1
+      "pixels": [
+        "2",
+        0
+      ],
+      "vae": [
+        "7",
+        0
+      ]
     }
   },
   "11": {

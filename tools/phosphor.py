@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Green phosphor LCD botanical line art: graph builders, experiment runner, contact sheets.
 
-Everything runs through the local ComfyUI API (127.0.0.1:8188) with built-in nodes plus this pack.
-The ComfyUI root (for input/ and output/) defaults to the folder that holds custom_nodes/ when this pack
-is cloned there; override it with --comfy PATH or the COMFYUI_PATH environment variable.
+Everything runs through the ComfyUI API (default 127.0.0.1:8188; --server HOST:PORT or COMFYUI_SERVER)
+with built-in nodes plus this pack. The ComfyUI root (for input/ and output/) defaults to the folder that
+holds custom_nodes/ when this pack is cloned there; override it with --comfy PATH or COMFYUI_PATH.
 
   python phosphor.py export          # write UI + API workflow JSONs to ../example_workflows
   python phosphor.py base            # A1: Pony XL and Qwen-canvas line art, 3 prompts each
@@ -24,9 +24,9 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
-SERVER = "127.0.0.1:8188"
+SERVER = os.environ.get("COMFYUI_SERVER") or "127.0.0.1:8188"
 HERE = Path(__file__).resolve().parent
 # tools/ -> pack -> custom_nodes -> ComfyUI root
 COMFY = Path(os.environ.get("COMFYUI_PATH") or HERE.parents[2]).resolve()
@@ -87,8 +87,11 @@ def pony_txt2img(g, prompt, seed):
     return g.add("VAEDecode", samples=[samples, 0], vae=[ckpt, 2])
 
 
-def qwen_edit(g, instruction, image, seed, width=BASE_W, height=BASE_H):
-    """Qwen-Image-Edit-2509 + Lightning 8 steps. image is a [node, slot] reference."""
+def qwen_edit(g, instruction, image, seed, width=BASE_W, height=BASE_H, latent_from_image=False):
+    """Qwen-Image-Edit-2509 + Lightning 8 steps. image is a [node, slot] reference.
+
+    latent_from_image encodes image as the starting latent instead of an empty width x height one:
+    at denoise 1.0 only its size matters, and it follows whatever photo the user loads."""
     unet = g.add("UNETLoader", unet_name="qwen_image_edit_2509_fp8_e4m3fn.safetensors", weight_dtype="default")
     lora = g.add("LoraLoaderModelOnly", model=[unet, 0], lora_name="Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16.safetensors", strength_model=1.0)
     model = g.add("ModelSamplingAuraFlow", model=[lora, 0], shift=3.0)
@@ -96,7 +99,10 @@ def qwen_edit(g, instruction, image, seed, width=BASE_W, height=BASE_H):
     vae = g.add("VAELoader", vae_name="qwen_image_vae.safetensors")
     pos = g.add("TextEncodeQwenImageEditPlus", clip=[clip, 0], prompt=instruction, vae=[vae, 0], image1=image)
     neg = g.add("TextEncodeQwenImageEditPlus", clip=[clip, 0], prompt="", vae=[vae, 0], image1=image)
-    latent = g.add("EmptySD3LatentImage", width=width, height=height, batch_size=1)
+    if latent_from_image:
+        latent = g.add("VAEEncode", pixels=image, vae=[vae, 0])
+    else:
+        latent = g.add("EmptySD3LatentImage", width=width, height=height, batch_size=1)
     samples = g.add("KSampler", model=[model, 0], seed=seed, steps=8, cfg=1.0, sampler_name="euler",
                     scheduler="simple", positive=[pos, 0], negative=[neg, 0], latent_image=[latent, 0], denoise=1.0)
     return g.add("VAEDecode", samples=[samples, 0], vae=[vae, 0])
@@ -109,21 +115,9 @@ def qwen_canvas_txt2img(g, prompt, seed):
 
 def qwen_photo_edit(g, image_name, seed):
     load = g.add("LoadImage", image=image_name)
-    # Qwen wants ~1 MP; the latent takes the resized photo's size so the composition is kept.
+    # Qwen wants ~1 MP; the latent is encoded from the resized photo, so it keeps the photo's aspect in any workflow.
     scaled = g.add("ImageScaleToTotalPixels", image=[load, 0], upscale_method="lanczos", megapixels=1.0, resolution_steps=16)
-    w, h = photo_latent_size(image_name)
-    return qwen_edit(g, EDIT_INSTRUCTION, [scaled, 0], seed, w, h)
-
-
-def photo_latent_size(image_name):
-    path = COMFY / "input" / image_name
-    if not path.is_file():
-        return BASE_W, BASE_H
-    # LoadImage applies EXIF orientation, so the latent must follow the upright size.
-    with Image.open(path) as im:
-        w, h = ImageOps.exif_transpose(im).size
-    scale = (1024 * 1024 / (w * h)) ** 0.5
-    return round(w * scale / 16) * 16, round(h * scale / 16) * 16
+    return qwen_edit(g, EDIT_INSTRUCTION, [scaled, 0], seed, latent_from_image=True)
 
 
 def lcd(g, image, width=480, height=320, scale=3, dither="floyd-steinberg", glow=6, glow_strength=0.3, scanlines=0.3, readout=READOUT, readout_scale=1, readout_corner="top-right", readout_margin=4, fg=FG, bg=BG):
@@ -184,7 +178,7 @@ def save_result(src, name):
 def stage_input(path):
     """Copy a result into ComfyUI's input dir so LoadImage can read it; returns the LoadImage name."""
     target = COMFY / "input" / INPUT_SUB / path.name
-    target.parent.mkdir(exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, target)
     return f"{INPUT_SUB}/{path.name}"
 
@@ -277,6 +271,9 @@ def lcd_cell(base, prefix, **kw):
 
 def cmd_grids(args):
     bases = {p.stem: p for p in sorted(RESULTS.glob("base_*.png")) + sorted(RESULTS.glob("edit_*.png"))}
+    if args.main not in bases:
+        found = ", ".join(bases) or "none, run `base` or `edit` first"
+        sys.exit(f"--main {args.main}: no {RESULTS / args.main}.png. Found: {found}")
     main = bases[args.main]
 
     # 1. dither x LCD size, no glow so the pixels are judged alone
@@ -303,7 +300,9 @@ def cmd_grids(args):
             continue
         src = [(p.stem, p) for p in picked]
         if group == "edit":
-            src = [(p.stem[5:], RESULTS / f"{p.stem[5:]}.png") for p in picked if (RESULTS / f"{p.stem[5:]}.png").is_file()] + src
+            # One source photo above each edit; a missing photo leaves its cell empty so the columns stay aligned.
+            photos = [RESULTS / f"{p.stem[5:]}.png" for p in picked]
+            src = [(ph.stem, ph if ph.is_file() else None) for ph in photos] + src
         out = [(f"LCD {p.stem}", lcd_cell(p, f"grid_{group}", width=w, height=h, scale=k, dither=args.dither, glow=args.glow, scanlines=args.scanlines,
                                           readout=None if args.no_readout else READOUT)) for p in picked]
         rows = [src[i:i + len(picked)] for i in range(0, len(src), len(picked))] + [out]
@@ -322,18 +321,20 @@ def crop2x(path):
 
 
 def contact_sheet(rows, target, title, cell_w=720):
-    """Labeled grid; cells are scaled with NEAREST so LCD pixels stay visible."""
+    """Labeled grid; cells are scaled with NEAREST so LCD pixels stay visible. A cell with path None stays empty."""
     font = ImageFont.load_default(size=22)
     title_font = ImageFont.load_default(size=30)
     cols = max(len(r) for r in rows)
-    images = [[Image.open(p).convert("RGB") for _, p in r] for r in rows]
-    cell_h = max(round(im.height * cell_w / im.width) for r in images for im in r)
+    images = [[Image.open(p).convert("RGB") if p else None for _, p in r] for r in rows]
+    cell_h = max(round(im.height * cell_w / im.width) for r in images for im in r if im)
     pad, label_h, top = 12, 34, 56
     sheet = Image.new("RGB", (cols * (cell_w + pad) + pad, top + len(rows) * (cell_h + label_h + pad)), (24, 24, 24))
     draw = ImageDraw.Draw(sheet)
     draw.text((pad, 12), title, fill=(230, 230, 230), font=title_font)
     for ri, (row, ims) in enumerate(zip(rows, images)):
         for ci, ((label, _), im) in enumerate(zip(row, ims)):
+            if im is None:
+                continue
             x = pad + ci * (cell_w + pad)
             y = top + ri * (cell_h + label_h + pad)
             draw.text((x, y + 4), label, fill=(230, 230, 230), font=font)
@@ -375,8 +376,12 @@ def to_ui(nodes, info):
             if is_socket(s):
                 continue
             opts = s[1] if len(s) > 1 else {}
-            default = opts.get("default", s[0][0] if isinstance(s[0], list) else opts.get("options", [None])[0])
-            widgets.append(values.get(name, default))
+            if name in values:
+                widgets.append(values[name])
+            else:
+                # A combo's choices can be empty (LoadImage with an empty input/), so fall back to None.
+                choices = s[0] if isinstance(s[0], list) else opts.get("options", [])
+                widgets.append(opts.get("default", choices[0] if choices else None))
             if opts.get("control_after_generate"):
                 widgets.append("fixed")
         if cls == "LoadImage":
@@ -435,6 +440,7 @@ def cmd_export(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--comfy", type=Path, help="ComfyUI root folder (default: $COMFYUI_PATH or three levels above this file)")
+    p.add_argument("--server", help="ComfyUI address, HOST:PORT (default: $COMFYUI_SERVER or 127.0.0.1:8188)")
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("base")
     b.add_argument("--pony-only", action="store_true")
@@ -445,7 +451,8 @@ def main():
     e.set_defaults(fn=cmd_edit)
     for name, fn in (("grids", cmd_grids), ("export", cmd_export)):
         s = sub.add_parser(name)
-        s.add_argument("--main", default="base_pony_mushrooms_fern", help="base image (results/<stem>.png) for the dither and glow grids")
+        if name == "grids":
+            s.add_argument("--main", default="base_pony_mushrooms_fern", help="base image (results/<stem>.png) for the dither and glow grids")
         s.add_argument("--width", type=int, default=480, choices=[s[0] for s in SIZES])
         s.add_argument("--dither", default="floyd-steinberg", choices=DITHERS)
         s.add_argument("--glow", type=int, default=6)
@@ -459,9 +466,15 @@ def main():
     w.add_argument("--dither", default="floyd-steinberg", choices=DITHERS)
     w.set_defaults(fn=cmd_wallpaper)
     a = p.parse_args()
+    global COMFY, SERVER
     if a.comfy:
-        global COMFY
         COMFY = a.comfy.resolve()
+    if a.server:
+        SERVER = a.server
+    # export only talks HTTP; every other command copies into input/ and reads output/.
+    if a.cmd != "export" and not ((COMFY / "input").is_dir() and (COMFY / "output").is_dir()):
+        sys.exit(f"{COMFY} does not look like a ComfyUI folder (no input/ and output/). "
+                 "Pass --comfy /path/to/ComfyUI or set COMFYUI_PATH.")
     a.fn(a)
 
 

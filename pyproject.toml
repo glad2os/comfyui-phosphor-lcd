@@ -17,3 +17,5 @@ Documentation = "https://github.com/glad2os/comfyui-phosphor-lcd#readme"
 PublisherId = "glad2os"
 DisplayName = "Phosphor LCD"
 Icon = "https://raw.githubusercontent.com/glad2os/comfyui-phosphor-lcd/main/docs/icon.png"
+# comfy_api.latest gained io.Color in 0.12.0.
+requires-comfyui = ">=0.12.0"

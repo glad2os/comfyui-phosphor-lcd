@@ -21,7 +21,7 @@ class PhosphorQuantize(io.ComfyNode):
             display_name="Phosphor 1-bit Quantize",
             search_aliases=["1-bit", "dither", "monochrome", "two color", "lcd"],
             category="image/filters",
-            description="Dithers to a fixed black/white palette by luminance and paints dark pixels with the ink color, the rest with the screen color.",
+            description="Dithers to a fixed black/white palette by luminance and paints dark pixels with the ink color, the rest with the screen color. The output is RGB: an alpha channel is dropped.",
             inputs=[
                 io.Image.Input("image"),
                 io.Combo.Input("dither", options=["none", "floyd-steinberg", "bayer-2", "bayer-4", "bayer-8"], default="floyd-steinberg"),
@@ -36,12 +36,18 @@ class PhosphorQuantize(io.ComfyNode):
     def execute(cls, image, dither, threshold, ink, screen) -> io.NodeOutput:
         luma = torch.tensor([0.299, 0.587, 0.114], dtype=image.dtype, device=image.device)
         # Rescale so `threshold` lands on mid-grey, then every dither mode compares against a fixed 0/1 palette.
-        level = (image[..., :3] @ luma / (2 * threshold)).clamp(0, 1)
+        # Above 0.5 the mirrored formula keeps white at 1, so blank paper gets no ink at any threshold.
+        y = image[..., :3] @ luma
+        if threshold <= 0.5:
+            level = y / (2 * threshold)
+        else:
+            level = 1 - (1 - y) / (2 * (1 - threshold))
+        level = level.clamp(0, 1)
         if dither == "none":
             paper = level >= 0.5
         elif dither == "floyd-steinberg":
             gray = (level * 255).round().to(torch.uint8).cpu().numpy()
-            paper = torch.from_numpy(np.stack([np.array(Image.fromarray(g, "L").convert("1")) for g in gray])).to(image.device)
+            paper = torch.from_numpy(np.stack([np.array(Image.fromarray(g).convert("1")) for g in gray])).to(image.device)
         else:
             t = bayer_thresholds(int(dither.split("-")[1]), image.device, image.dtype)
             h, w = level.shape[1:]
@@ -75,7 +81,10 @@ class PhosphorScanlines(io.ComfyNode):
     def execute(cls, image, period, thickness, strength, offset) -> io.NodeOutput:
         rows = (torch.arange(image.shape[1], device=image.device) + offset) % period >= period - min(thickness, period - 1)
         gain = 1.0 - strength * rows.to(image.dtype)
-        return io.NodeOutput(image * gain.view(1, -1, 1, 1))
+        # Only the color channels are darkened; an alpha channel passes through.
+        out = image.clone()
+        out[..., :3] *= gain.view(1, -1, 1, 1)
+        return io.NodeOutput(out)
 
 
 class PhosphorReadout(io.ComfyNode):
@@ -89,7 +98,7 @@ class PhosphorReadout(io.ComfyNode):
             description="Draws 1-bit monospace text in a corner panel. Use it at LCD resolution, before the nearest-neighbour upscale.",
             inputs=[
                 io.Image.Input("image"),
-                io.String.Input("text", multiline=True, default="TMP  21.4 °C\nRH   87 %\nCO2  612 ppm\nLUX  140 lx"),
+                io.String.Input("text", multiline=True, tooltip="Latin-1 only (the bitmap font has no other glyphs): other characters are drawn as ?. Empty text leaves the image unchanged.", default="TMP  21.4 °C\nRH   87 %\nCO2  612 ppm\nLUX  140 lx"),
                 io.Combo.Input("corner", options=["top-left", "top-right", "bottom-left", "bottom-right"], default="top-right"),
                 io.Int.Input("margin", default=4, min=0, max=256, step=1),
                 io.Int.Input("text_scale", default=1, min=1, max=8, step=1),
@@ -102,8 +111,14 @@ class PhosphorReadout(io.ComfyNode):
 
     @classmethod
     def execute(cls, image, text, corner, margin, text_scale, panel, color, background) -> io.NodeOutput:
-        # The built-in Pillow bitmap font is 6px monospace, has a degree sign and needs no font files.
-        font = ImageFont.load_default_imagefont()
+        if not text.strip():
+            return io.NodeOutput(image)
+        # The built-in Pillow bitmap font (Pillow >= 10.4) is 6px monospace, has a degree sign and needs no font files.
+        # Older Pillow falls back to load_default(), which is the same bitmap font only without FreeType.
+        load_font = getattr(ImageFont, "load_default_imagefont", ImageFont.load_default)
+        font = load_font()
+        # The bitmap font encodes text as Latin-1: replace what it cannot draw instead of failing.
+        text = text.encode("latin-1", "replace").decode("latin-1")
         x0, y0, x1, y1 = ImageDraw.Draw(Image.new("L", (1, 1))).multiline_textbbox((0, 0), text, font=font, spacing=2)
         glyphs = Image.new("L", (x1 - x0, y1 - y0))
         ImageDraw.Draw(glyphs).multiline_text((-x0, -y0), text, fill=255, font=font, spacing=2)
@@ -124,6 +139,8 @@ class PhosphorReadout(io.ComfyNode):
         # Clip the panel to the frame so a too-large readout is cut instead of failing.
         sx, sy = max(0, -x), max(0, -y)
         ex, ey = min(w, width - x), min(h, height - y)
+        if ex <= sx or ey <= sy:
+            return io.NodeOutput(image)  # the panel lies entirely outside the frame
         ink = ink[sy:ey, sx:ex].to(image.device).unsqueeze(-1)
         fg = torch.tensor(ImageColor.getrgb(color)[:3], dtype=image.dtype, device=image.device) / 255
         bg = torch.tensor(ImageColor.getrgb(background)[:3], dtype=image.dtype, device=image.device) / 255

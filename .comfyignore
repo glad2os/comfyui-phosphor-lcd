@@ -1,0 +1,4 @@
+# Not part of the node pack: the dev tool talks to a local ComfyUI over HTTP, docs are README images.
+tools/
+docs/
+.github/

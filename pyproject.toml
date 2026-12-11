@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-phosphor-lcd"
 description = "1-bit dithering and a green phosphor LCD / CRT look for ComfyUI: fixed-palette quantize (Floyd-Steinberg, Bayer), scanlines, glow and a retro sensor readout overlay. Pixel art friendly, no extra dependencies."
-version = "0.1.1"
+version = "0.1.2"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 keywords = ["comfyui", "dithering", "1-bit", "pixel-art", "retro", "lcd", "crt", "scanlines", "monochrome"]

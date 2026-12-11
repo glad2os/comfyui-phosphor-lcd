@@ -16,15 +16,35 @@ BAT   100 %      internal battery, when there is one
 CLK 18:10        clock (off by default)
 ```
 
+## Install
+
+Needs a Mac with Apple Silicon and macOS 14 or later. Download `PhosphorDesk-X.Y.Z-macos-arm64.zip` from
+[Releases](https://github.com/glad2os/comfyui-phosphor-lcd/releases) (the `desk-v…` ones), unzip it and move
+`PhosphorDesk.app` to Applications. The app is signed ad hoc, not notarized, so macOS refuses the first launch:
+open it once, then click **Open Anyway** in System Settings > Privacy & Security, or run
+`xattr -dr com.apple.quarantine /Applications/PhosphorDesk.app`.
+
 ## Build and run
 
-Needs only the Command Line Tools (`xcode-select --install`), Python 3 with Pillow (for the graph template),
+Needs only the Command Line Tools (`xcode-select --install`), Python 3 with Pillow (for the app icon),
 macOS 14 or later, Apple Silicon.
 
 ```sh
 macos/PhosphorDesk/build.sh             # -> macos/PhosphorDesk/build/PhosphorDesk.app
 macos/PhosphorDesk/build.sh install     # also copies it to ~/Applications, a stable home for Launch at login
 python tools/phosphor.py desk on        # start it and turn the live wallpaper on
+```
+
+## Releases
+
+Pushing a tag `desk-vX.Y.Z` (semver; `desk-v1.0.0-rc.1` makes a pre-release) runs
+`.github/workflows/desk-release.yml` on a macOS runner: `VERSION=X.Y.Z build.sh`, a check of the bundle, a zip
+made with `ditto`, and a GitHub release with the zip, its SHA-256 and the commits since the previous `desk-v` tag.
+Running the workflow by hand is a dry run that only uploads the zip as a workflow artifact. These versions are
+separate from the node pack's, which `pyproject.toml` sets for the Comfy Registry.
+
+```sh
+git tag desk-v0.2.0 && git push origin desk-v0.2.0
 ```
 
 ## Three ways to control it

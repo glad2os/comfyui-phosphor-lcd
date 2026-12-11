@@ -2,12 +2,16 @@
 # Build Phosphor Desk.app with the Command Line Tools only (no Xcode project): swiftc, a plist, an ad-hoc signature.
 #   build.sh            -> build/PhosphorDesk.app
 #   build.sh install    -> also copy it to ~/Applications (a stable place for "Launch at login")
+#   VERSION=1.2.3 build.sh   sets the app's version; CI passes the desk-vX.Y.Z tag (see .github/workflows/desk-release.yml)
 set -eu
+VERSION="${VERSION:-0.2.0-dev}"
+BUILD_NUMBER="${VERSION%%-*}"   # CFBundleVersion takes only digits and dots
 cd "$(dirname "$0")"
 APP=build/PhosphorDesk.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/PhosphorDesk" \
+# Apple Silicon only: the sensors (PMU tdie, SMC keys) are the M-series ones.
+swiftc -O -swift-version 5 -target arm64-apple-macos14 Sources/*.swift -o "$APP/Contents/MacOS/PhosphorDesk" \
   -framework AppKit -framework IOKit -framework QuartzCore -framework SwiftUI -framework ServiceManagement
 # The first wallpaper in a fresh gallery; more come from Settings, `phosphor.py desk import` or ComfyUI.
 cp ../../docs/lineart_mushrooms_fern.png "$APP/Contents/Resources/lineart.png"
@@ -33,8 +37,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>PhosphorDesk</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.2</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>

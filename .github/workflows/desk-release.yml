@@ -1,0 +1,108 @@
+name: Phosphor Desk release
+
+# Push a tag desk-vX.Y.Z (semver, optionally -rc.1 and the like) to build the macOS app and publish it to GitHub Releases.
+# Run it by hand (Actions > Phosphor Desk release > Run workflow) for a dry run: it builds and uploads the zip as a
+# workflow artifact, with no tag and no release. The node pack is released separately (publish.yml, pyproject.toml).
+on:
+  push:
+    tags:
+      - "desk-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for a dry-run build (no release is made)"
+        default: "0.0.0-dryrun"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build and release PhosphorDesk.app
+    runs-on: macos-26   # Apple Silicon; the app is arm64 only
+    permissions:
+      contents: write   # gh release create
+    steps:
+      # Actions are pinned to commits: this job holds a token that can write releases.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the release notes list commits since the previous desk tag
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Pillow (the app icon is drawn at build time)
+        run: python -m pip install pillow
+
+      - name: Read the version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "push" ]; then v="${GITHUB_REF_NAME#desk-v}"; else v="$INPUT_VERSION"; fi
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$v' is not semver (X.Y.Z or X.Y.Z-pre)"; exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "ZIP=PhosphorDesk-$v-macos-arm64.zip" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          xcrun swiftc --version
+          macos/PhosphorDesk/build.sh
+
+      - name: Check the bundle
+        run: |
+          APP=macos/PhosphorDesk/build/PhosphorDesk.app
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$APP/Contents/MacOS/PhosphorDesk"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
+          test -s "$APP/Contents/Resources/AppIcon.icns"
+          python -c "import json,sys; json.load(open(sys.argv[1]))" "$APP/Contents/Resources/wallpaper.api.json"
+
+      - name: Package
+        run: |
+          # ditto keeps the bundle's signature and extended attributes intact, unlike zip.
+          ditto -c -k --keepParent macos/PhosphorDesk/build/PhosphorDesk.app "$ZIP"
+          shasum -a 256 "$ZIP" > "$ZIP.sha256"
+          cat "$ZIP.sha256"
+
+      - name: Upload the dry-run build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+
+      - name: Publish the release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'desk-v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          range="${prev:+$prev..}$GITHUB_REF_NAME"
+          {
+            echo "Phosphor Desk $VERSION: a live green phosphor LCD wallpaper for macOS, with a sensor panel and new wallpapers from a local ComfyUI."
+            echo
+            echo "## Install"
+            echo
+            echo "Needs a Mac with Apple Silicon and macOS 14 or later."
+            echo
+            echo "1. Download \`$ZIP\`, unzip it and move \`PhosphorDesk.app\` to Applications."
+            echo "2. The app is not notarized, so macOS refuses the first launch. Open it once, then go to"
+            echo "   System Settings > Privacy & Security and click **Open Anyway**. Or, in Terminal:"
+            echo "   \`xattr -dr com.apple.quarantine /Applications/PhosphorDesk.app\`"
+            echo "3. Click the small green monitor in the menu bar to open the app; right-click it for the menu."
+            echo
+            echo "Generating new wallpapers needs ComfyUI with Qwen-Image-Edit 2509 and its Lightning LoRA; see"
+            echo "[macos/PhosphorDesk/README.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/macos/PhosphorDesk/README.md)."
+            echo
+            echo "## Changes${prev:+ since $prev}"
+            echo
+            git log --no-merges --format='- %s (%h)' "$range" -- macos/ .github/workflows/desk-release.yml
+          } > notes.md
+          cat notes.md
+          pre=""; case "$VERSION" in *-*) pre="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" \
+            --title "Phosphor Desk $VERSION" --notes-file notes.md --verify-tag $pre

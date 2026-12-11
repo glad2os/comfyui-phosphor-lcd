@@ -1,15 +1,19 @@
 [project]
 name = "comfyui-phosphor-lcd"
-description = "Green phosphor 1-bit LCD look for ComfyUI: fixed-palette 1-bit quantize, scanlines and a sensor readout overlay, plus botanical engraving example workflows."
-version = "0.1.0"
+description = "1-bit dithering and a green phosphor LCD / CRT look for ComfyUI: fixed-palette quantize (Floyd-Steinberg, Bayer), scanlines, glow and a retro sensor readout overlay. Pixel art friendly, no extra dependencies."
+version = "0.1.1"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
+keywords = ["comfyui", "dithering", "1-bit", "pixel-art", "retro", "lcd", "crt", "scanlines", "monochrome"]
 # torch, numpy and Pillow come with ComfyUI.
 dependencies = []
 
 [project.urls]
 Repository = "https://github.com/glad2os/comfyui-phosphor-lcd"
+Documentation = "https://github.com/glad2os/comfyui-phosphor-lcd#readme"
+"Bug Tracker" = "https://github.com/glad2os/comfyui-phosphor-lcd/issues"
 
 [tool.comfy]
 PublisherId = "glad2os"
 DisplayName = "Phosphor LCD"
+Icon = "https://raw.githubusercontent.com/glad2os/comfyui-phosphor-lcd/main/docs/icon.png"

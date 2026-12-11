@@ -2,11 +2,13 @@
 
 # Phosphor LCD for ComfyUI
 
-**Botanical engravings on a green monochrome LCD.**<br>
-1-bit dithering, phosphor glow, scanlines and a tiny sensor readout: three small ComfyUI nodes plus ready-made workflows.
+**1-bit dithering and a green phosphor LCD look for ComfyUI.**<br>
+Floyd-Steinberg and Bayer dithering to a fixed two-color palette, CRT-style scanlines, glow and a retro sensor readout:
+three small custom nodes with no extra dependencies, plus ready-made botanical engraving workflows.
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-5fe37a?labelColor=0b1a10)](LICENSE)
 [![ComfyUI custom nodes](https://img.shields.io/badge/ComfyUI-custom%20nodes-5fe37a?labelColor=0b1a10)](https://github.com/comfyanonymous/ComfyUI)
+[![Comfy Registry](https://img.shields.io/badge/Comfy%20Registry-comfyui--phosphor--lcd-5fe37a?labelColor=0b1a10)](https://registry.comfy.org/publishers/glad2os/nodes/comfyui-phosphor-lcd)
 [![No extra dependencies](https://img.shields.io/badge/dependencies-none-5fe37a?labelColor=0b1a10)](#requirements)
 
 ![Mushrooms and fern on a green phosphor LCD](docs/lcd_mushrooms_fern.png)

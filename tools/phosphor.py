@@ -263,7 +263,8 @@ def cmd_grids(args):
         src = [(p.stem, p) for p in picked]
         if group == "edit":
             src = [(p.stem[5:], RESULTS / f"{p.stem[5:]}.png") for p in picked if (RESULTS / f"{p.stem[5:]}.png").is_file()] + src
-        out = [(f"LCD {p.stem}", lcd_cell(p, f"grid_{group}", width=w, height=h, scale=k, dither=args.dither, glow=args.glow, scanlines=args.scanlines)) for p in picked]
+        out = [(f"LCD {p.stem}", lcd_cell(p, f"grid_{group}", width=w, height=h, scale=k, dither=args.dither, glow=args.glow, scanlines=args.scanlines,
+                                          readout=None if args.no_readout else READOUT)) for p in picked]
         rows = [src[i:i + len(picked)] for i in range(0, len(src), len(picked))] + [out]
         contact_sheet(rows, SHEETS / f"variants__{group}.png", f"{group}: {w}x{h} {args.dither} glow {args.glow} scanlines {args.scanlines}")
         for label, path in out:
@@ -368,7 +369,8 @@ def to_ui(nodes, info):
 def cmd_export(args):
     info = http_json("/object_info", timeout=60)
     settings = dict(width=args.width, height=next(s[1] for s in SIZES if s[0] == args.width),
-                    scale=next(s[2] for s in SIZES if s[0] == args.width), dither=args.dither, glow=args.glow, scanlines=args.scanlines)
+                    scale=next(s[2] for s in SIZES if s[0] == args.width), dither=args.dither, glow=args.glow, scanlines=args.scanlines,
+                    readout=None if args.no_readout else READOUT)
     flows = {}
 
     g = Graph()
@@ -407,6 +409,7 @@ def main():
         s.add_argument("--dither", default="floyd-steinberg", choices=DITHERS)
         s.add_argument("--glow", type=int, default=6)
         s.add_argument("--scanlines", type=float, default=0.3, help="PhosphorScanlines strength, 0 disables")
+        s.add_argument("--no-readout", action="store_true", help="leave out the PhosphorReadout sensor panel")
         s.set_defaults(fn=fn)
     a = p.parse_args()
     if a.comfy:

@@ -58,7 +58,7 @@ All three live in the `image/filters` category.
 |---|---|
 | **Phosphor 1-bit Quantize**<br>`PhosphorQuantize` | Dithers by luminance to a fixed black/white palette (`none`, `floyd-steinberg`, `bayer-2`, `bayer-4`, `bayer-8`) and paints ink and screen in two colors of your choice. `threshold` is the luminance that maps to 50% ink; raise it for more ink. |
 | **Phosphor Scanlines**<br>`PhosphorScanlines` | Darkens every `period`-th band of `thickness` rows. Set `period` to the nearest-neighbour upscale factor so each LCD pixel row gets exactly one gap. |
-| **Phosphor Readout**<br>`PhosphorReadout` | Draws 1-bit monospace text in a corner panel with an optional frame, using Pillow's built-in 6 px bitmap font (no font files, knows `°`). Use it at LCD resolution, before the upscale. |
+| **Phosphor Readout**<br>`PhosphorReadout` | Draws 1-bit monospace text in a corner panel with an optional frame, using Pillow's built-in 6 px bitmap font (no font files, knows `°`). Use it at LCD resolution, before the upscale. To render without the panel, bypass the node (Ctrl+B) or delete it. |
 
 ## Requirements
 
@@ -217,8 +217,10 @@ python tools/phosphor.py base           # stage A on three botanical prompts
 python tools/phosphor.py edit my_photo.jpg
 python tools/phosphor.py grids --main base_qwen_mushrooms_fern --width 480 --dither floyd-steinberg --glow 6 --scanlines 0.3
 python tools/phosphor.py export         # regenerate example_workflows/
+python tools/phosphor.py export --no-readout   # same workflows without the PhosphorReadout panel
 ```
 
+`grids` and `export` accept `--no-readout` to leave out the sensor panel.
 Without `--comfy` or `COMFYUI_PATH` the tool assumes the pack sits in `ComfyUI/custom_nodes/`.
 Results go to `tools/results/` and `tools/contact_sheets/` (git-ignored). The `base` and `photos`
 commands also reference SDXL checkpoints (Pony XL, lustify) that were used only for comparison runs.

@@ -253,6 +253,7 @@ python tools/phosphor.py grids --main base_qwen_mushrooms_fern --width 480 --dit
 python tools/phosphor.py export         # regenerate example_workflows/
 python tools/phosphor.py export --no-readout   # same workflows without the PhosphorReadout panel
 python tools/phosphor.py wallpaper      # desktop wallpapers, see Wallpapers above
+python tools/phosphor.py video --gif    # looping LCD videos, see below
 ```
 
 `grids` and `export` accept `--no-readout` to leave out the sensor panel.
@@ -262,6 +263,24 @@ commands also reference SDXL checkpoints (Pony XL, lustify) that were used only 
 Edit the names in the script to use your own.
 
 On an Apple M3 Pro a Qwen frame takes about 7–9 minutes at 8 steps; an LCD pass takes seconds.
+
+### Video loops
+
+`video` turns line art (the image before the LCD stage) into a short seamless loop with minimal motion:
+the dither boils slightly in the inked areas, the sensor readout ticks with a blinking cursor, the
+scanlines crawl, a soft refresh band sweeps down the screen and the glow flickers a little. It repeats the
+LCD stage with Pillow (Floyd-Steinberg, as in `PhosphorQuantize`), so it runs without ComfyUI. It needs
+ffmpeg on `PATH`.
+
+```sh
+python tools/phosphor.py video                          # every results/base_*.png and edit_*.png
+python tools/phosphor.py video my_lineart.png --gif     # one file, plus a one-loop GIF
+python tools/phosphor.py video my_lineart.png --boil 0 --no-readout   # still dither, no sensor panel
+```
+
+The default is a 4 s loop at 12 fps, written four times into a 1440×960 MP4 (`--seconds`, `--fps`,
+`--repeat`). `--boil` sets the noise added before dithering and `--boil-every` how often it changes.
+Photo edits with many mid-tones boil more and make larger files than clean line art.
 
 ## License
 

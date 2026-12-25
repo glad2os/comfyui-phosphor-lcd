@@ -259,6 +259,7 @@ Start ComfyUI with this pack installed, then:
 export COMFYUI_PATH=/path/to/ComfyUI    # or pass --comfy /path/to/ComfyUI before the command
 python tools/phosphor.py base           # stage A on three botanical prompts
 python tools/phosphor.py edit my_photo.jpg
+python tools/phosphor.py lcd my_image.png     # only the LCD stage on any image, no models needed
 python tools/phosphor.py grids --main base_qwen_mushrooms_fern --width 480 --dither floyd-steinberg --glow 6 --scanlines 0.3
 python tools/phosphor.py export         # regenerate example_workflows/
 python tools/phosphor.py export --no-readout   # same workflows without the PhosphorReadout panel
@@ -267,6 +268,9 @@ python tools/phosphor.py video --gif    # looping LCD videos, see below
 ```
 
 `grids` and `export` accept `--no-readout` to leave out the sensor panel.
+`lcd` keeps the image's aspect ratio and writes `tools/results/lcd_<name>.png`. `--size` sets the longer side
+in LCD pixels and `--scale` the upscale; `--dither`, `--glow`, `--scanlines` and `--readout` control the look.
+Dark areas become the glowing ink, so line art on white works best and photos look like negatives.
 Without `--comfy` or `COMFYUI_PATH` the tool assumes the pack sits in `ComfyUI/custom_nodes/`.
 Results go to `tools/results/` and `tools/contact_sheets/` (git-ignored). The `base` and `photos`
 commands also reference SDXL checkpoints (Pony XL, lustify) that were used only for comparison runs.

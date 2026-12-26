@@ -9,6 +9,7 @@ holds custom_nodes/ when this pack is cloned there; override it with --comfy PAT
   python phosphor.py base            # A1: Pony XL and Qwen-canvas line art, 3 prompts each
   python phosphor.py photos          # stand-in "photos" for A2 (SDXL photoreal), skip if you have real ones
   python phosphor.py edit            # A2: Qwen-Image-Edit-2509 photo -> engraving
+  python phosphor.py lcd photo.jpg   # Stage B only: any image -> LCD, no models needed
   python phosphor.py grids           # Stage B experiments + contact sheets
   python phosphor.py wallpaper       # wide scenes -> desktop wallpapers at native screen size
   python phosphor.py video           # line art -> short looping LCD video (local, no ComfyUI; needs ffmpeg)
@@ -228,6 +229,24 @@ def cmd_edit(args):
         name = stage_input(photo)
         g = Graph()
         timed(f"edit {photo.stem}", lambda: save_result(run(g, [qwen_photo_edit(g, name, SEED), 0], f"edit_{photo.stem}"), f"edit_{photo.stem}"))
+
+
+def cmd_lcd(args):
+    """Any image through the LCD stage alone, keeping its aspect ratio."""
+    missing = [str(p) for p in args.images if not p.is_file()]
+    if missing:
+        sys.exit(f"no such file: {', '.join(missing)}")
+    for path in args.images:
+        with Image.open(path) as im:
+            w, h = ImageOps.exif_transpose(im).size   # LoadImage applies EXIF rotation too
+        k = args.size / max(w, h)
+        g = Graph()
+        load = g.add("LoadImage", image=stage_input(path))
+        # PhosphorScanlines needs a period of at least 2, so there are no scanlines at --scale 1.
+        out = lcd(g, [load, 0], max(1, round(w * k)), max(1, round(h * k)), args.scale, dither=args.dither, glow=args.glow,
+                  scanlines=args.scanlines if args.scale > 1 else 0, readout=READOUT if args.readout else None)
+        tag = f"lcd_{path.stem}"
+        print(save_result(run(g, [out, 0], tag), tag), flush=True)
 
 
 WALL_BASE = (1536, 992)   # ~1.5 MP at a 16:10-ish desktop aspect
@@ -851,6 +870,15 @@ def main():
     e = sub.add_parser("edit")
     e.add_argument("photos", nargs="*", help="photo files; default: results/photo_*.png")
     e.set_defaults(fn=cmd_edit)
+    c = sub.add_parser("lcd", help="any image -> LCD look, aspect ratio kept; needs ComfyUI but no models")
+    c.add_argument("images", nargs="+", type=Path, help="image files; dark areas become the glowing ink")
+    c.add_argument("--size", type=int, default=480, help="longer side in LCD pixels")
+    c.add_argument("--scale", type=int, default=3, help="nearest-neighbour upscale; output = size x scale")
+    c.add_argument("--dither", default="floyd-steinberg", choices=DITHERS)
+    c.add_argument("--glow", type=int, default=6, help="glow blur radius, 0 disables")
+    c.add_argument("--scanlines", type=float, default=0.3, help="PhosphorScanlines strength, 0 disables")
+    c.add_argument("--readout", action="store_true", help="add the PhosphorReadout sensor panel")
+    c.set_defaults(fn=cmd_lcd)
     for name, fn in (("grids", cmd_grids), ("export", cmd_export)):
         s = sub.add_parser(name)
         if name == "grids":
